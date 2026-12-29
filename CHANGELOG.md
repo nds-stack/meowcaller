@@ -7,6 +7,17 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ## [Unreleased]
 
+### mlow/pitch — `implemented` (output unchanged)
+
+- `SmplPitch` now reuses fixed scratch buffers stored on `PitchEstState`
+  instead of allocating stage-1, correlation, energy, fine-search, survivor,
+  and spectral-harmonicity buffers on every call. `peCalcE1` writes into the
+  caller's scratch and `peGetMaxiK` fills caller-provided slices; the
+  fine-search lag cache is an indexed array instead of a map. Scratch is
+  zeroed per active call to match fresh allocations. `MlowEncode` on
+  windows/amd64: `435752 -> 137501 B/op`, `563 -> 470 allocs/op`, and
+  ~1.44 ms -> ~1.09 ms per frame on the same host; output stays bit-identical.
+
 ### mlow/cc_tables — `implemented` (output unchanged)
 
 - `cdfWindow` now fills a caller-provided stack scratch buffer (falling back to
