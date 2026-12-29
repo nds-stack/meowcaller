@@ -121,8 +121,15 @@ func percFiltMa2(x []float32, n int, coef []float32, state *[2]float32, y []floa
 
 // percAc2rcDbl is smpl_ac2rc_dbl: autocorrelation → reflection coeffs (Levinson, f64).
 func percAc2rcDbl(corr []float64, order int, reg float64, rc []float32) {
-	c0 := make([]float64, order+1)
-	c1 := make([]float64, order+1)
+	var c0Buf, c1Buf [smplMaxLResp]float64
+	var c0, c1 []float64
+	if order+1 <= len(c0Buf) {
+		c0 = c0Buf[:order+1]
+		c1 = c1Buf[:order+1]
+	} else {
+		c0 = make([]float64, order+1)
+		c1 = make([]float64, order+1)
+	}
 	copy(c0, corr[:order+1])
 	c0[0] *= 1.0 + reg
 	copy(c1, c0)
@@ -154,7 +161,13 @@ func percAc2rcDbl(corr []float64, order int, reg float64, rc []float32) {
 
 // percAc2rc is smpl_ac2rc: float wrapper promoting to double before Levinson.
 func percAc2rc(corr []float32, order int, reg float32, rc []float32) {
-	corrDbl := make([]float64, order+1)
+	var corrDblBuf [smplMaxLResp]float64
+	var corrDbl []float64
+	if order+1 <= len(corrDblBuf) {
+		corrDbl = corrDblBuf[:order+1]
+	} else {
+		corrDbl = make([]float64, order+1)
+	}
 	for i := 0; i < order+1; i++ {
 		corrDbl[i] = float64(corr[i])
 	}
@@ -324,17 +337,25 @@ func SmplPercModel(state *PercModelState, xsubfr []float32, xsubfrLen int, frame
 
 // SmplPercAc2a: ma2 (b={pe, 1+pe^2, pe}) on R[1..] then Levinson + rc2a → A[0..percRespLen].
 func SmplPercAc2a(r []float32, lenR int, percEmph float32, percRespLen int, reg float32) []float32 {
-	b := []float32{percEmph, 1.0 + percEmph*percEmph, percEmph}
-	state := [2]float32{r[0], r[1]}
-	rTmp := make([]float32, smplMaxLResp)
-	percFiltMa2(r[1:], percRespLen, b, &state, rTmp)
-
-	rc := make([]float32, smplMaxLResp)
-	percAc2rc(rTmp, percRespLen-1, reg, rc)
-
 	a := make([]float32, percRespLen)
-	percRc2a(rc, percRespLen-1, a)
+	smplPercAc2aInto(r, percEmph, percRespLen, reg, a)
 	return a
+}
+
+func smplPercAc2aInto(r []float32, percEmph float32, percRespLen int, reg float32, a []float32) {
+	b := [3]float32{percEmph, 1.0 + percEmph*percEmph, percEmph}
+	state := [2]float32{r[0], r[1]}
+	var rTmpBuf [smplMaxLResp]float32
+	var rcBuf [smplMaxLResp]float32
+	rTmp := rTmpBuf[:]
+	rc := rcBuf[:]
+	if percRespLen > len(rTmpBuf) {
+		rTmp = make([]float32, percRespLen)
+		rc = make([]float32, percRespLen)
+	}
+	percFiltMa2(r[1:], percRespLen, b[:], &state, rTmp)
+	percAc2rc(rTmp, percRespLen-1, reg, rc)
+	percRc2a(rc, percRespLen-1, a)
 }
 
 // --- bitrate controller (smpl_bitrate_controller.c) ------------------------
