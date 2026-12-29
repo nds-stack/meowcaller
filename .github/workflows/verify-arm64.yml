@@ -4,6 +4,11 @@ on:
   push:
     branches: [ci/verify-arm64]
   workflow_dispatch:
+    inputs:
+      ref:
+        description: Ref to check out and test
+        required: false
+        default: perf/mlow-fft
 
 permissions:
   contents: read
@@ -20,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: perf/mlow-fft
+          ref: ${{ inputs.ref || 'perf/mlow-fft' }}
       - uses: actions/setup-go@v5
         with:
           go-version: '1.27.x'
