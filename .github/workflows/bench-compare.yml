@@ -1,12 +1,14 @@
 name: Benchmark MLow encoder on Linux arm64 and amd64
 
 on:
+  push:
+    branches: [ci/verify-arm64]
   workflow_dispatch:
     inputs:
       ref:
         description: Branch to benchmark
         required: true
-        default: dev/integration
+        default: perf/mlow-pitch-scratch
       base_ref:
         description: Baseline branch to benchmark
         required: false
