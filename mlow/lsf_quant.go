@@ -464,19 +464,25 @@ func LsfQuantCond(a, nlsf, lsfqPrev []float32, voiced, lowRate int, rdWAdj float
 	}
 	var st1CbCinv [SmplLPCOrder]float32
 	matrixMultTransp16(st1.CInv, lsfqPrevReg[:], st1CbCinv[:], SmplLPCOrder)
-	we, wie := rotApplyWght(st1.Rotcond[lowRate], lsfqPrevReg[:])
+	var we, wie [SmplLPCOrder][SmplLPCOrder]float32
+	rotApplyWght(st1.Rotcond[lowRate], lsfqPrevReg[:], &we, &wie)
+	var weRows, wieRows [SmplLPCOrder][]float32
+	for i := 0; i < SmplLPCOrder; i++ {
+		weRows[i] = we[i][:]
+		wieRows[i] = wie[i][:]
+	}
 	cond := &condParams{
 		st1Cbhalf: st1Cbhalf,
 		st1CbCinv: st1CbCinv,
-		st1We:     we,
-		st1Wie:    wie,
+		st1We:     weRows[:],
+		st1Wie:    wieRows[:],
 	}
 	return lsfQuantCore(cb, a, nlsf, voiced, lowRate, cond, rdWAdj, surv)
 }
 
-// rotApplyWght builds wrot1 (=we) and wrot2 (=wie) for the cond centroid from the rotation matrix
-// and the Laroia-weighted previous LSF (smpl_rot_apply_wght).
-func rotApplyWght(rot [][]float32, lsf []float32) (we, wie [][]float32) {
+// rotApplyWght fills we (wrot1) and wie (wrot2) for the cond centroid from the rotation
+// matrix and the Laroia-weighted previous LSF (smpl_rot_apply_wght).
+func rotApplyWght(rot [][]float32, lsf []float32, we, wie *[SmplLPCOrder][SmplLPCOrder]float32) {
 	lsfw := LsfWeightsLaroia(lsf)
 	for i := range lsfw {
 		lsfw[i] = sqrtF32(lsfw[i])
@@ -485,17 +491,10 @@ func rotApplyWght(rot [][]float32, lsf []float32) (we, wie [][]float32) {
 	for i := 0; i < SmplLPCOrder; i++ {
 		lsfwInv[i] = 1.0 / lsfw[i]
 	}
-	wrot1 := make([][]float32, SmplLPCOrder)
-	wrot2 := make([][]float32, SmplLPCOrder)
-	for i := 0; i < SmplLPCOrder; i++ {
-		wrot1[i] = make([]float32, SmplLPCOrder)
-		wrot2[i] = make([]float32, SmplLPCOrder)
-	}
 	for i := 0; i < SmplLPCOrder; i++ {
 		for j := 0; j < SmplLPCOrder; j++ {
-			wrot1[i][j] = rot[i][j] * lsfwInv[j]
-			wrot2[j][i] = rot[i][j] * lsfw[j]
+			we[i][j] = rot[i][j] * lsfwInv[j]
+			wie[j][i] = rot[i][j] * lsfw[j]
 		}
 	}
-	return wrot1, wrot2
 }

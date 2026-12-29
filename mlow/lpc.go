@@ -362,21 +362,18 @@ func lpcStabilize(a []float32) {
 }
 
 // smplLPCInterpol returns the per-subframe interpolated LPC predictor coefficients
-// (interpolation index 0) and the carried last-subframe NLSF. nlsf2a is the
-// decoder's NLSF→A conversion, supplied by the caller.
+// (interpolation index 0) and the carried last-subframe NLSF.
 func smplLPCInterpol(
 	lsf, prevLSF []float32,
-	nlsf2a func(nlsf []float32) []float32,
 ) (predcoefs [4][SmplLPCOrder + 1]float32, ilsf [SmplLPCOrder]float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/smpl_lpc.rs#L358-L367
-	return smplLPCInterpolIdx(lsf, prevLSF, 0, nlsf2a)
+	return smplLPCInterpolIdx(lsf, prevLSF, 0)
 }
 
 // smplLPCInterpolIdx is smplLPCInterpol for an explicit interpolation-weight row.
 func smplLPCInterpolIdx(
 	lsf, prevLSF []float32,
 	interpolIdx int,
-	nlsf2a func(nlsf []float32) []float32,
 ) (predcoefs [4][SmplLPCOrder + 1]float32, ilsf [SmplLPCOrder]float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/smpl_lpc.rs#L370-L407
 	interp := &smplLSFInterpol4Tbl[min(interpolIdx, 1)]
@@ -395,11 +392,8 @@ func smplLPCInterpolIdx(
 				ilsf[k] = (1.0-w)*prev[k] + w*lsf[k]
 			}
 		}
-		a := nlsf2a(ilsf[:])
 		var pc [SmplLPCOrder + 1]float32
-		for i := 0; i < SmplLPCOrder+1 && i < len(a); i++ {
-			pc[i] = a[i]
-		}
+		smplNLSF2AInto(ilsf[:], pc[:])
 		pc[0] = 1.0
 		lpcStabilize(pc[:])
 		predcoefs[j] = pc

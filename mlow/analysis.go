@@ -252,7 +252,8 @@ func (fe *frontEndLsf) quantize(synthT *SmplSynthTables, voiced int, prevNlsf []
 	var stage2 [16]int32
 	copy(stage2[:], res.Qi[1:1+SmplLPCOrder])
 	committed := SmplReconstructNLSF(synthT, voiced, 0, int(grid), &stage2, prevNlsf)
-	aVq := SmplNLSF2A(committed)
+	var aVq [SmplOrder + 1]float32
+	smplNLSF2AInto(committed, aVq[:])
 	var predcoef [17]float32
 	for i := 0; i < 17 && i < len(aVq); i++ {
 		predcoef[i] = aVq[i]
@@ -457,7 +458,7 @@ func percCorrsToWght(corrs [][]float32, emph [2]float32, respLen int, out [][]fl
 func smplLsfInterpolSearch(brec, prevLsfq []float32, winN []float32) ([SmplSubfrCount][17]float32, []float32, int32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/analysis.rs#L1420-L1447
 	residualFor := func(idx int) ([SmplSubfrCount][17]float32, []float32, float32) {
-		pc4, _ := smplLPCInterpolIdx(brec, prevLsfq, idx, SmplNLSF2A)
+		pc4, _ := smplLPCInterpolIdx(brec, prevLsfq, idx)
 		var predcoefs [SmplSubfrCount][17]float32
 		for sf := 0; sf < SmplSubfrCount; sf++ {
 			predcoefs[sf] = pc4[sf]
@@ -803,7 +804,7 @@ func smplVoicedCandidate(synthT *SmplSynthTables, win []float64, prevNlsf []floa
 	gainQ := [4]int32{}
 
 	bgrid, bsym, brec, _ := fe.quantize(synthT, 1, prevNlsf)
-	pc4, _ := smplLPCInterpol(brec, fe.prevLsfq, SmplNLSF2A)
+	pc4, _ := smplLPCInterpol(brec, fe.prevLsfq)
 	var predcoefs [SmplSubfrCount][17]float32
 	for sf := 0; sf < SmplSubfrCount; sf++ {
 		predcoefs[sf] = pc4[sf]

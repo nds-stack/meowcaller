@@ -104,7 +104,7 @@ func lpcInterpol(lsf []float32, prevLsf *[SmplOrder]float32, interpol []float32,
 					ilsf[k] = prevLsf[k]*(1.0-interpol[j]) + lsf[k]*interpol[j]
 				}
 			}
-			copy(aOut[j][:], SmplNLSF2A(ilsf[:]))
+			smplNLSF2AInto(ilsf[:], aOut[j][:])
 		}
 		prevFactor = interpol[j]
 		lsfsOut[j] = ilsf
