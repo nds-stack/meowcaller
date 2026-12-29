@@ -351,7 +351,12 @@ func smplUnvoicedCandidate(synthT *SmplSynthTables, _ *SmplFrameSynth, win []flo
 
 func runCelpSubframes(cs *celpFrameCtx, predcoefs *[SmplSubfrCount][17]float32, resLpc []float32, blockLags *[SmplSubfrCount][2]float32, percCorrs [][]float32, emph [2]float32, voiced int32) []CelpSubframeOut {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/analysis.rs#L1279-L1359
-	percWght := percCorrsToWght(percCorrs, emph, smplCelpPercRespLen)
+	var percWghtBuf [SmplSubfrCount][smplMaxLResp]float32
+	var percWght [SmplSubfrCount][]float32
+	for i := range percWght {
+		percWght[i] = percWghtBuf[i][:smplCelpPercRespLen]
+	}
+	percCorrsToWght(percCorrs, emph, smplCelpPercRespLen, percWght[:])
 	outs := make([]CelpSubframeOut, 0, SmplSubfrCount)
 
 	wnrgs := make([]float32, SmplSubfrCount)
@@ -428,23 +433,25 @@ func computePercCorrs(cs *celpFrameCtx) [SmplSubfrCount][]float32 {
 			even[i] = 0.5 * (r[i] + prev)
 		}
 		corrs[sf-1] = even
-		*cs.percPrev = append([]float32(nil), r...)
+		if len(*cs.percPrev) == len(r) {
+			copy(*cs.percPrev, r)
+		} else {
+			*cs.percPrev = append([]float32(nil), r...)
+		}
 		corrs[sf] = r
 	}
 	return corrs
 }
 
-func percCorrsToWght(corrs [][]float32, emph [2]float32, respLen int) [][]float32 {
+func percCorrsToWght(corrs [][]float32, emph [2]float32, respLen int, out [][]float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/analysis.rs#L1401-L1414
 	idx := 0
 	if smplCelpLowRate {
 		idx = 1
 	}
-	out := make([][]float32, len(corrs))
 	for i, c := range corrs {
-		out[i] = SmplPercAc2a(c, smplPercRLen, emph[idx], respLen, SmplPercReg)
+		smplPercAc2aInto(c, emph[idx], respLen, SmplPercReg, out[i])
 	}
-	return out
 }
 
 func smplLsfInterpolSearch(brec, prevLsfq []float32, winN []float32) ([SmplSubfrCount][17]float32, []float32, int32) {
@@ -634,7 +641,12 @@ func smplRateControlGains(targetLinear float64) (int32, int32, int32) {
 // this internal frame's weighted speech + lookahead into its tail.
 func buildLtpBuf(cs *celpFrameCtx, percCorrs [][]float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/analysis.rs#L1625-L1690
-	respPitch := percCorrsToWght(percCorrs, [2]float32{smplPercEmphPitch, smplPercEmphPitch}, smplPitchPercRespLen)
+	var respPitchBuf [SmplSubfrCount][smplMaxLResp]float32
+	var respPitch [SmplSubfrCount][]float32
+	for i := range respPitch {
+		respPitch[i] = respPitchBuf[i][:smplPitchPercRespLen]
+	}
+	percCorrsToWght(percCorrs, [2]float32{smplPercEmphPitch, smplPercEmphPitch}, smplPitchPercRespLen, respPitch[:])
 	maxLen := MaxLTPBufLen
 	look := smplPitchLookaheadLen
 	framelen := SmplIntfLen
@@ -687,7 +699,7 @@ func smplAnalyzeInternal(synthT *SmplSynthTables, st *SmplFrameSynth, lstate *Sm
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/analysis.rs#L1697-L1771
 	corrs := computePercCorrs(cs)
 	cs.percCorrs = corrs[:]
-	buildLtpBuf(cs, append([][]float32(nil), cs.percCorrs...))
+	buildLtpBuf(cs, cs.percCorrs)
 	f2 := cs.f2
 	ltpBuf := append([]float32(nil), (*cs.ltpBuf)...)
 	pr := SmplPitch(cs.pitchEst, ltpBuf, &f2, cs.codedAsActiveVoice)

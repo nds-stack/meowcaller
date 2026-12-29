@@ -7,6 +7,16 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ## [Unreleased]
 
+### mlow/perc — `implemented` (output unchanged)
+
+- Perceptual-correlation scratch is now reused instead of allocated per call:
+  `percAc2rcDbl`/`percAc2rc` use stack Levinson buffers for orders within
+  `smplMaxLResp` (heap fallback otherwise), `SmplPercAc2a` writes through a
+  caller slice, `percCorrsToWght` fills caller stack buffers, and
+  `computePercCorrs` copies into the existing `percPrev` buffer while passing
+  `cs.percCorrs` directly to `buildLtpBuf`. `MlowEncode` on windows/amd64:
+  `137501 -> 118878 B/op` and `470 -> 359 allocs/op`; output stays bit-identical.
+
 ### mlow/pitch — `implemented` (output unchanged)
 
 - `SmplPitch` now reuses fixed scratch buffers stored on `PitchEstState`
