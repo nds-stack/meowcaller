@@ -47,6 +47,39 @@ const (
 	peLowRate        = false
 )
 
+const (
+	peStage1BufLen    = MaxLTPBufLen + peDownsampDelay + 64
+	peHpBufLen        = MaxLTPBufLen - pePitchLookaheadLen
+	peStage1DsLen     = (MaxLTPBufLen+peDownsampDelay)/2 + 8
+	peE1BufLen        = peNumLagsStage1*NumSubframes + 16
+	pePitchWorkCap    = (2*peFsKhz/peStage1FsKhz)*peNumLagsStage1*NumSubframes + 64
+	peCStage1Len      = peNumLagsStage1 * NumSubframes
+	peNumlagsE        = (peNumLagsStage1 - 1) * 2
+	peHBufLen         = peNumlagsCoarse*NumSubframes*2 + 64
+	peE1FsBufLen      = peNumlagsE*NumSubframes + 16
+	peMaxE1ExtLen     = 1024
+	peLagindCacheSize = 2048
+)
+
+type pitchScratch struct {
+	stage1          [peStage1BufLen]float32
+	ltpBufHp        [peHpBufLen]float32
+	stage1Ds        [peStage1DsLen]float32
+	e1              [peE1BufLen]float32
+	c               [pePitchWorkCap]float32
+	e               [pePitchWorkCap]float32
+	cStage1         [peCStage1Len]float32
+	h               [peHBufLen]float32
+	utils           [pitchNumBlocktracks]float32
+	e1Fs            [peE1FsBufLen]float32
+	e1Ext           [peMaxE1ExtLen]float32
+	hComb           [2 * pePitchblock]float32
+	spectralHarm    [50]float32
+	lagindsSurv     [pitchNumBlocksegs][NumSubframes]int32
+	blocksegsIxList [pitchNumBlocksegs]int
+	lagindCache     [peLagindCacheSize]int32
+}
+
 // --- filters / DSP helpers --------------------------------------------------
 
 // pePitchHpFilter is smpl_filt_arma1 with pitch_hp_b={1,-1}, pitch_hp_a={1,-0.96},
@@ -171,9 +204,10 @@ func peGetMaxi(x []float32) int {
 }
 
 // peGetMaxiK is smpl_get_maxi_K: K highest indices in selection order (strict >, lowest-index-wins).
-func peGetMaxiK(x []float32, k int) []int {
-	taken := make([]bool, len(x))
-	out := make([]int, 0, k)
+func peGetMaxiK(x []float32, k int, taken []bool, out []int) int {
+	taken = taken[:len(x)]
+	clear(taken)
+	count := 0
 	for c := 0; c < k; c++ {
 		bi := -1
 		var best float32
@@ -187,9 +221,10 @@ func peGetMaxiK(x []float32, k int) []int {
 			break
 		}
 		taken[bi] = true
-		out = append(out, bi)
+		out[count] = bi
+		count++
 	}
-	return out
+	return count
 }
 
 func peDotProd(a, b []float32, n int) float32 {
@@ -221,12 +256,17 @@ func peCalcE1Inner(e1, ltpbuf []float32, t int, minpitch, maxpitch, lagSubfrlen 
 }
 
 // peCalcE1 is smpl_pitch_calc_E1: per-subframe E1 via one extended E1_ then offsets.
-func peCalcE1(e1, ltpbuf []float32, ltpbufLen, numsubfrs, minpitch, maxpitch, lagSubfrlen int) {
+func peCalcE1(e1, ltpbuf []float32, ltpbufLen, numsubfrs, minpitch, maxpitch, lagSubfrlen int, scratch []float32) {
 	numlags := maxpitch - minpitch + 1
 	maxpitch_ := maxpitch + (numsubfrs-1)*lagSubfrlen
 	numlags_ := maxpitch_ - minpitch + 1
 	t := ltpbufLen - lagSubfrlen
-	e1Ext := make([]float32, numlags_)
+	var e1Ext []float32
+	if numlags_ <= len(scratch) {
+		e1Ext = scratch[:numlags_]
+	} else {
+		e1Ext = make([]float32, numlags_)
+	}
 	peCalcE1Inner(e1Ext, ltpbuf, t, minpitch, maxpitch_, lagSubfrlen)
 	offset := numlags_ - numlags
 	for sf := 0; sf < numsubfrs; sf++ {
@@ -405,30 +445,34 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 		return res
 	}
 
+	sc := &st.scratch
+	*sc = pitchScratch{}
+
 	offset := peDownsampDelay
-	stage1 := make([]float32, l+offset+64)
+	stage1 := sc.stage1[:]
 	pePitchHpFilter(ltpBuf, stage1[offset:offset+l])
 	hpLen := l - look
-	ltpBufHp := make([]float32, hpLen)
+	ltpBufHp := sc.ltpBufHp[:hpLen]
 	copy(ltpBufHp, stage1[offset:offset+hpLen])
 
-	stage1Ds := make([]float32, (l+offset)/2+8)
+	stage1Ds := sc.stage1Ds[:]
 	stage1Len := pePitchDownsample(stage1, l+offset, stage1Ds)
 
 	numlags0 := peNumLagsStage1
-	e1 := make([]float32, numlags0*numsubfrs+16)
-	peCalcE1(e1, stage1Ds, stage1Len, numsubfrs, peMinpitchStage1, peMaxpitchStage1, peLagSubfrlenStage1)
-	e2 := make([]float32, numsubfrs)
-	cap := (2*peFsKhz/peStage1FsKhz)*peNumLagsStage1*numsubfrs + 64
-	c := make([]float32, cap)
-	e := make([]float32, cap)
-	cStage1 := make([]float32, numlags0*numsubfrs)
+	e1 := sc.e1[:]
+	peCalcE1(e1, stage1Ds, stage1Len, numsubfrs, peMinpitchStage1, peMaxpitchStage1, peLagSubfrlenStage1, sc.e1Ext[:])
+	var e2Buf [NumSubframes]float32
+	e2 := e2Buf[:]
+	c := sc.c[:]
+	e := sc.e[:]
+	cStage1 := sc.cStage1[:]
 	peCalcCE2(cStage1, e2, stage1Ds, stage1Len, numsubfrs)
 	copy(c[:numlags0*numsubfrs], cStage1)
 
 	numlags := numlags0
+	var sqrtE1Buf [peNumLagsStage1]float32
+	sqrtE1 := sqrtE1Buf[:]
 	for sf := 0; sf < numsubfrs; sf++ {
-		sqrtE1 := make([]float32, numlags)
 		for i := 0; i < numlags; i++ {
 			sqrtE1[i] = float32(math.Sqrt(float64(e1[sf*numlags+i] + 1e-30)))
 		}
@@ -455,7 +499,7 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 	offsetC0 := minpitchCoarse - minpitchC
 	offsetE0 := minpitchCoarse - minpitchE
 
-	h := make([]float32, numlagsCoarse*numsubfrs*2+64)
+	h := sc.h[:]
 	for sf := 0; sf < numsubfrs; sf++ {
 		for i := 0; i < numlagsCoarse; i++ {
 			cv := c[sf*numlagsC+offsetC0+i]
@@ -487,7 +531,7 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 		}
 	}
 	numBlocktracks := len(tab.Blocktracks)
-	utils := make([]float32, numBlocktracks)
+	utils := sc.utils[:numBlocktracks]
 	for i := 0; i < numBlocktracks; i++ {
 		bt := &tab.Blocktracks[i]
 		var corr float32
@@ -497,10 +541,13 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 		shortlagbias1 := (float32(peMaxpitchLen)/((bt.Meanblock+1.5)*float32(pePitchblock)) - 1.0) * pePitchShortwght1
 		utils[i] = 1.0/(1.1-corr) - reductionFactor*float32(pePitchblock)*pitchDeltawght*bt.Trackdeltas + shortlagbias1
 	}
-	trackIdx := peGetMaxiK(utils, peNumstates1)
+	var takenBuf [pitchNumBlocktracks]bool
+	var trackIdxBuf [peNumstates1]int
+	nTrack := peGetMaxiK(utils, peNumstates1, takenBuf[:], trackIdxBuf[:])
+	trackIdx := trackIdxBuf[:nTrack]
 
-	e1Fs := make([]float32, numlagsE*numsubfrs+16)
-	peCalcE1(e1Fs, ltpBufHp, l-look, numsubfrs, minpitchE, minpitchE+numlagsE-1, peLagSubfrlen)
+	e1Fs := sc.e1Fs[:]
+	peCalcE1(e1Fs, ltpBufHp, l-look, numsubfrs, minpitchE, minpitchE+numlagsE-1, peLagSubfrlen, sc.e1Ext[:])
 
 	var uniqueblocks [NumSubframes]uint16
 	for _, ti := range trackIdx {
@@ -579,10 +626,9 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 	}
 
 	// Fine search.
-	var lagindsSurv [][NumSubframes]int32
-	var blocksegsIxList []int
-	hComb := make([]float32, 2*pePitchblock)
-	lagindCache := make(map[int32]int32)
+	lagindsSurv := sc.lagindsSurv[:0]
+	blocksegsIxList := sc.blocksegsIxList[:0]
+	hComb := sc.hComb[:]
 	for _, idx := range trackIdx {
 		rng := tab.BlocksegsIx[idx]
 		for j := 0; j < rng[1]; j++ {
@@ -592,8 +638,14 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 			startSf := 0
 			for n := 0; n < pblockseg.Nblocks; n++ {
 				lookupKey := (((int32(startSf) << 3) + int32(pblockseg.Seglens[n])) << 4) | int32(pblockseg.Blocks[n])
-				bestI, ok := lagindCache[lookupKey]
-				if !ok {
+				cacheIdx := -1
+				if lookupKey >= 0 && int(lookupKey) < len(sc.lagindCache) {
+					cacheIdx = int(lookupKey)
+				}
+				var bestI int32
+				if cacheIdx >= 0 && sc.lagindCache[cacheIdx] != 0 {
+					bestI = sc.lagindCache[cacheIdx] - 1
+				} else {
 					for v := range hComb {
 						hComb[v] = 0.0
 					}
@@ -604,7 +656,9 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 						}
 					}
 					bestI = int32(peGetMaxi(hComb))
-					lagindCache[lookupKey] = bestI
+					if cacheIdx >= 0 {
+						sc.lagindCache[cacheIdx] = bestI + 1
+					}
 				}
 				for sf := startSf; sf < startSf+pblockseg.Seglens[n]; sf++ {
 					lagindsRow[sf] = bestI + int32(pblockseg.Blocks[n]*2*pePitchblock)
@@ -623,7 +677,7 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 	}
 	f2w := BuildF2w(f2)
 	maxIx := peGetMaxi(sfWght[:numsubfrs])
-	spectralHarmCache := make([]float32, 50)
+	spectralHarmCache := sc.spectralHarm[:]
 
 	var bestUtil, bestPitchcorr float32
 	bestSurv := 0
