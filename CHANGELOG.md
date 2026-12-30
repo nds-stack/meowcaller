@@ -49,6 +49,13 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- Per-subframe CELP encode scratch is now reused instead of allocated:
+  `acbgParams.acbBasisPhi` is a fixed array, `calcAcbGain` writes the
+  Toeplitz product directly into it, `EncodeSubframe` uses a stack
+  `resLpcPad` buffer, and the three `impLpc` append copies are passed as
+  direct slices because `percFiltMa` only reads them. `MlowEncode` on
+  windows/amd64: `106428 -> 80712 B/op` and `216 -> 132 allocs/op`; output
+  stays bit-identical.
 - The encoder FCB search no longer allocates fresh working buffers per subframe:
   `fcbState` uses fixed arrays, the delayed-decision scratch is a stack value,
   `celpGetMaxiK` uses a stack `taken` buffer for the normal `xLen <= 160` case,

@@ -500,7 +500,7 @@ type acbgParams struct {
 	werrIn      float32
 	phiAcb      [acbgM * acbgM]float32
 	dAcbLpc     [acbgM]float32
-	acbBasisPhi []float32
+	acbBasisPhi [acbgM * smplMaxSfLen]float32
 }
 
 type fcb struct {
@@ -1099,11 +1099,10 @@ func (e *CelpEncoder) calcAcbGain(lResp int, acbBasis, dLpc []float32, acbg *acb
 	fcbSubfrlen := e.fcbSubfrlen
 	for m := 0; m < acbgM; m++ {
 		cOff := smplMaxSfLen - lResp + 1
-		tmp := make([]float32, fcbSubfrlen)
-		celpMultSymtoepl2(e.phiFlip[cOff:], lResp, acbBasis[m*fcbSubfrlen:], tmp, fcbSubfrlen)
-		copy(acbg.acbBasisPhi[m*fcbSubfrlen:m*fcbSubfrlen+fcbSubfrlen], tmp)
+		outPhi := acbg.acbBasisPhi[m*fcbSubfrlen : m*fcbSubfrlen+fcbSubfrlen]
+		celpMultSymtoepl2(e.phiFlip[cOff:], lResp, acbBasis[m*fcbSubfrlen:], outPhi, fcbSubfrlen)
 		for i := 0; i < acbgM; i++ {
-			acbg.phiAcb[m*acbgM+i] = celpDotProd(acbBasis[i*fcbSubfrlen:], acbg.acbBasisPhi[m*fcbSubfrlen:], fcbSubfrlen)
+			acbg.phiAcb[m*acbgM+i] = celpDotProd(acbBasis[i*fcbSubfrlen:], outPhi, fcbSubfrlen)
 		}
 		acbg.dAcbLpc[m] = celpDotProd(acbBasis[m*fcbSubfrlen:], dLpc, fcbSubfrlen)
 	}
@@ -1136,7 +1135,7 @@ func (e *CelpEncoder) calcAcbGain(lResp int, acbBasis, dLpc []float32, acbg *acb
 	}
 
 	g0 := -float32(cb[int(bestAcbgIdx)*acbgM]) * scQ14
-	celpAddScaleVec(dLpc, acbg.acbBasisPhi, dLtp, fcbSubfrlen, g0)
+	celpAddScaleVec(dLpc, acbg.acbBasisPhi[:], dLtp, fcbSubfrlen, g0)
 	g1 := -float32(cb[int(bestAcbgIdx)*acbgM+1]) * scQ14
 	celpAddScaleVecInplace(acbg.acbBasisPhi[fcbSubfrlen:], dLtp, fcbSubfrlen, g1)
 	return bestAcbgIdx
@@ -1273,7 +1272,7 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 		}
 	}
 	{
-		imp := append([]float32(nil), e.impLpcBuf[SmplLPCOrder:SmplLPCOrder+lResp]...)
+		imp := e.impLpcBuf[SmplLPCOrder : SmplLPCOrder+lResp]
 		phi := make([]float32, smplMaxSfLen)
 		e.percFiltMa(impLpcRev, revBase, lResp, imp, lResp, phi)
 		celpReverse(phi, lResp)
@@ -1291,7 +1290,8 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 		e.phiFlip[smplMaxSfLen+i] = e.phi[i]
 	}
 
-	resLpcPad := make([]float32, fcbSubfrlen+lResp+1)
+	var resLpcPadBuf [smplMaxSfLen + smplMaxLResp + 1]float32
+	resLpcPad := resLpcPadBuf[:fcbSubfrlen+lResp+1]
 	copy(resLpcPad[:fcbSubfrlen], resLpc[:fcbSubfrlen])
 	dLpc := make([]float32, smplMaxSfLen)
 	{
@@ -1299,7 +1299,7 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 		celpMultSymtoepl2(e.phiFlip[cOff:], lResp, resLpcPad, dLpc, fcbSubfrlen)
 	}
 
-	acbg := acbgParams{acbBasisPhi: make([]float32, acbgM*fcbSubfrlen)}
+	var acbg acbgParams
 	zirLpc := make([]float32, smplMaxSfLen)
 
 	if !e.ignoreZir {
@@ -1330,7 +1330,7 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 			zirTmp[zt-(lResp-1)+i] = 0.0
 		}
 		{
-			imp := append([]float32(nil), e.impLpcBuf[SmplLPCOrder:SmplLPCOrder+lResp]...)
+			imp := e.impLpcBuf[SmplLPCOrder : SmplLPCOrder+lResp]
 			e.percFiltMa(zirTmp, zt, lResp, imp, lResp, htZir[ht:])
 		}
 		celpReverse(htZir[ht:], lResp)
@@ -1376,7 +1376,7 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 		}
 	}
 	{
-		imp := append([]float32(nil), e.impLpcBuf[SmplLPCOrder:SmplLPCOrder+lResp]...)
+		imp := e.impLpcBuf[SmplLPCOrder : SmplLPCOrder+lResp]
 		e.percFiltMa(wtgtTmp, wt, fcbSubfrlen+lResp, imp, lResp, wtgt)
 	}
 	for i := 0; i < lResp; i++ {
