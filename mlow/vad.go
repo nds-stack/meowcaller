@@ -142,6 +142,8 @@ type SmplVadState struct {
 	highpassSharpness    int32
 	remainingDtxHangover int32
 	hangoverMs           int32
+	frameBuf             []int32
+	xBuf                 []int32
 }
 
 type vadType int
@@ -272,7 +274,10 @@ func (s *SmplVadState) getSAQ8(pIn []int32, framelen int) int32 {
 	xOffset[2] = xOffset[1] + decFl3
 	xOffset[3] = xOffset[2] + decFl2
 	xTotal := xOffset[3] + decFl1
-	x := make([]int32, xTotal)
+	if cap(s.xBuf) < xTotal {
+		s.xBuf = make([]int32, xTotal)
+	}
+	x := s.xBuf[:xTotal]
 
 	anaFiltBank1(pIn, &s.anaState, x[:xOffset[3]], x[xOffset[3]:], framelen)
 	anaFiltBank1Inplace(x, xOffset[2], &s.anaState1, decFl1)
@@ -362,7 +367,10 @@ func (s *SmplVadState) ProcessPacket(pcmI16 []int16, framelen int) VadPacketResu
 	var vt [3]vadType
 	for i := 0; i < framesPerPacket; i++ {
 		t := i * framelen
-		frame := make([]int32, framelen)
+		if cap(s.frameBuf) < framelen {
+			s.frameBuf = make([]int32, framelen)
+		}
+		frame := s.frameBuf[:framelen]
 		for j := 0; j < framelen; j++ {
 			frame[j] = int32(pcmI16[t+j])
 		}

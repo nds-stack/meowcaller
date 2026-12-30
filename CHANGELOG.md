@@ -217,6 +217,16 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/encoder — `implemented` (output unchanged)
 
+- The encoder now reuses per-instance scratch instead of allocating buffers for
+  every frame: `SmplEncoderState` carries the frame/filter/perceptual/CELP/
+  NLSF/pulse/range-coder work buffers, `SmplVadState` reuses its frame and
+  band-split buffers, the LPC analysis windows are cached once, and the LPC,
+  perceptual, postfilter, synth, and CELP helpers use stack or caller-provided
+  slices on the encoder path while their exported wrappers keep their
+  allocating APIs. `Reset` clears codec history but keeps the scratch.
+  `MlowEncode` on windows/amd64: `80,691 -> 215 B/op` and
+  `132 -> 1 alloc/op` (the returned frame bytes); output stays bit-identical
+  (50-frame hash plus `TestMlowEncodeScratchReuseAfterReset`).
 - The FFT twiddles and the LPC DCT cosine tables are built once and reused
   instead of recomputed on every frame. Each cached value comes from the same
   float32 expression as before, so the encoder output is bit-identical

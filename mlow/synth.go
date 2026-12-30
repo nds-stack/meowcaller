@@ -170,6 +170,13 @@ func smplStabilizeNLSF(nlsf, minSpacing []float32) {
 // previous frame's NLSF (the envelope the decoder synthesizes from).
 func SmplReconstructNLSF(t *SmplSynthTables, stage1, config, grid int, stage2 *[16]int32, prevNLSF []float32) []float32 {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L176-L234
+	out := make([]float32, SmplOrder)
+	smplReconstructNLSFInto(t, stage1, config, grid, stage2, prevNLSF, out)
+	return out
+}
+
+func smplReconstructNLSFInto(t *SmplSynthTables, stage1, config, grid int, stage2 *[16]int32, prevNLSF []float32, out []float32) {
+	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L176-L234
 	val := t.Valtables[stage1][config][grid]
 	var resid [SmplOrder]float32
 	for k := 0; k < SmplOrder; k++ {
@@ -179,7 +186,6 @@ func SmplReconstructNLSF(t *SmplSynthTables, stage1, config, grid int, stage2 *[
 		}
 	}
 
-	out := make([]float32, SmplOrder)
 	if grid == 16 {
 		// grid==16: interpolate base between prevNLSF and the inverted grid16 base table.
 		var base [SmplOrder]float32
@@ -203,7 +209,7 @@ func SmplReconstructNLSF(t *SmplSynthTables, stage1, config, grid int, stage2 *[
 			out[k] = base[k] + decorr[k]/w[k]
 		}
 		smplStabilizeNLSF(out, t.MinSpacing[stage1])
-		return out
+		return
 	}
 
 	// matrix case (grid < 16): NLSF[r] = 2*centroid[r] + sum_c mat[c][r]*resid[c].
@@ -217,7 +223,6 @@ func SmplReconstructNLSF(t *SmplSynthTables, stage1, config, grid int, stage2 *[
 		out[r] = acc
 	}
 	smplStabilizeNLSF(out, t.MinSpacing[stage1])
-	return out
 }
 
 // SmplNLSF2A converts NLSF to the monic LPC coefficient vector A[0..16] (a[0]=1).
@@ -481,15 +486,37 @@ func SynthInternalFrame(
 	log ...zerolog.Logger,
 ) (signal []float32, nlsf []float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L543-L662
-	lg := pickLog(log)
-	lg.Trace().Int("stage1", stage1).Int("grid", grid).Int("pulses_len", len(pulses)).Int("prev_nlsf_len", len(prevNLSF)).Msg("synth internal frame")
+	signal = make([]float32, SmplIntfLen)
+	nlsf = make([]float32, SmplOrder)
+	synthInternalFrameInto(t, st, stage1, config, grid, stage2, prevNLSF, pulses, gainQ, pitch, signal, nlsf, log...)
+	return signal, nlsf
+}
+
+func synthInternalFrameInto(
+	t *SmplSynthTables,
+	st *SmplFrameSynth,
+	stage1, config, grid int,
+	stage2 *[16]int32,
+	prevNLSF []float32,
+	pulses []int32,
+	gainQ *[4]int32,
+	pitch *SmplPitchSynth,
+	signalOut, nlsfOut []float32,
+	log ...zerolog.Logger,
+) {
+	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L543-L662
+	if len(log) > 0 {
+		lg := pickLog(log)
+		lg.Trace().Int("stage1", stage1).Int("grid", grid).Int("pulses_len", len(pulses)).Int("prev_nlsf_len", len(prevNLSF)).Msg("synth internal frame")
+	}
 	// Exercised end-to-end by TestEncodeRoundTripsATone (the encoder shadow-synth
 	// path reconstructs a tone at correlation 0.89). Correlation-bounded, not
 	// bit-exact — there is no isolated vector for this WASM-domain alt synth path.
 	// The reference's Region-1 excitation comb and post-LPC HP postfilter are gated off
 	// (SMPL_TAIL_REGION1 / SMPL_HP_POSTFILTER == false) and need the postfilter
 	// module; those gated blocks are omitted here, matching the vector-capture config.
-	nlsf = SmplReconstructNLSF(t, stage1, config, grid, stage2, prevNLSF)
+	nlsf := nlsfOut[:SmplOrder]
+	smplReconstructNLSFInto(t, stage1, config, grid, stage2, prevNLSF, nlsf)
 	var a [SmplOrder + 1]float32
 	smplNLSF2AInto(nlsf, a[:])
 
@@ -537,7 +564,7 @@ func SynthInternalFrame(
 		copy(hist[SmplLtpHist:SmplLtpHist+SmplIntfLen], ex)
 	}
 
-	out := make([]float32, SmplIntfLen)
+	out := signalOut[:SmplIntfLen]
 	smplLPCSynthesis(ex, a[:], out, st.lpcState[:])
 
 	// roll the LTP history forward by one internal frame; clear the forward margin.
@@ -545,7 +572,6 @@ func SynthInternalFrame(
 	for i := SmplLtpHist + SmplIntfLen; i < ltpHistLen; i++ {
 		hist[i] = 0.0
 	}
-	return out, nlsf
 }
 
 // (The C-float CELP synthesis — CelpDecParams / CelpDecState / SynthFrame — lives in

@@ -573,13 +573,17 @@ func encodeSmplPitch(enc *RangeEncoder, _ *SmplMem, st *SmplLsfState, p2, p3, p6
 // (the exact inverse of the decoder's active-frame body decode).
 func EncodeSmplFrame(fp *SmplFrameParams, log ...zerolog.Logger) ([]byte, error) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/encode.rs#L61-L102
+	return encodeSmplFrameWith(NewRangeEncoder(1+SmplEncodeBufBytes), fp, log...)
+}
+
+func encodeSmplFrameWith(enc *RangeEncoder, fp *SmplFrameParams, log ...zerolog.Logger) ([]byte, error) {
+	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/encode.rs#L61-L102
 	lg := pickLog(log)
 	const p2, p3, p4 = int32(320), int32(4), int32(1)
 	p6 := int32(fp.Config)
 	lg.Trace().Uint8("toc_byte", fp.TOC).Int("config", fp.Config).Int("internal_frames", 3).Msg("encode frame")
 	tbl := LoadSmplTables()
 	mem := LoadSmplMem()
-	enc := NewRangeEncoder(1 + SmplEncodeBufBytes)
 	var st SmplLsfState
 	for f := 0; f < 3; f++ {
 		ip := &fp.Internal[f]
@@ -600,9 +604,9 @@ func EncodeSmplFrame(fp *SmplFrameParams, log ...zerolog.Logger) ([]byte, error)
 	}
 	n := enc.ConsumedLen()
 	body := enc.Bytes()
-	out := make([]byte, 0, 1+n)
-	out = append(out, fp.TOC)
-	out = append(out, body[:n]...)
+	out := make([]byte, 1+n)
+	out[0] = fp.TOC
+	copy(out[1:], body[:n])
 	lg.Trace().Int("frame_bytes", len(out)).Int("body_bytes", n).Msg("encode frame: done")
 	return out, nil
 }
@@ -623,7 +627,9 @@ func NewMlowEncoder(opts ...Option) *MlowEncoder {
 // Reset clears the cross-frame analysis history (call at a stream discontinuity).
 func (e *MlowEncoder) Reset() {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/encode.rs#L40-L43
+	scratch := e.state.scratch
 	e.state = SmplEncoderState{}
+	e.state.scratch = scratch
 }
 
 // Encode turns one 60 ms frame (exactly 960 samples) into a wire MLow frame:
@@ -635,7 +641,8 @@ func (e *MlowEncoder) Encode(pcm []float32) ([]byte, error) {
 		return nil, errors.New("mlow encode: expected 960 samples (60 ms @16 kHz)")
 	}
 	e.log.Trace().Int("samples", len(pcm)).Msg("encode frame: sanitizing and analyzing")
-	clean := make([]float32, len(pcm))
+	scratch := ensureSmplScratch(&e.state.scratch)
+	clean := scratch.clean[:len(pcm)]
 	for i, s := range pcm {
 		switch {
 		case math.IsNaN(float64(s)):
@@ -648,5 +655,7 @@ func (e *MlowEncoder) Encode(pcm []float32) ([]byte, error) {
 		clean[i] = s
 	}
 	fp := smplAnalyzeFrameSt(&e.state, clean)
-	return EncodeSmplFrame(&fp, e.log)
+	rc := &scratch.rc
+	rc.reset(1 + SmplEncodeBufBytes)
+	return encodeSmplFrameWith(rc, &fp, e.log)
 }

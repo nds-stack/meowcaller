@@ -1418,8 +1418,18 @@ func (e *CelpEncoder) calcGainsV(fcbWnrg, gainFromSearch float32, excFcb, dLpc [
 // EncodeSubframe is the main per-subframe CELP encoder (smpl_celp_encoder).
 func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, percWghtResp, lags []float32, subfrImportance [smplCelpMaxRates]float32, fcbPulsesMax [smplCelpMaxRates]int16, surv []int16) CelpSubframeOut {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L1769-L2148
+	var out CelpSubframeOut
+	excLpc := make([]float32, e.fcbSubfrlen)
+	var pulsesBuf [smplCelpMaxRates][smplMaxPulsesPerSf]int16
+	e.encodeSubframeInto(&out, excLpc, &pulsesBuf, resLpc, predcoef, percWghtResp, lags, subfrImportance, fcbPulsesMax, surv)
+	return out
+}
+
+func (e *CelpEncoder) encodeSubframeInto(dst *CelpSubframeOut, excLpc []float32, pulsesBuf *[smplCelpMaxRates][smplMaxPulsesPerSf]int16, resLpc []float32, predcoef *[17]float32, percWghtResp, lags []float32, subfrImportance [smplCelpMaxRates]float32, fcbPulsesMax [smplCelpMaxRates]int16, surv []int16) {
+	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L1769-L2148
 	lResp := e.percRespLen
 	fcbSubfrlen := e.fcbSubfrlen
+	excLpc = excLpc[:fcbSubfrlen]
 	voiced := lags[1] > 0.0
 
 	celpFiltAr16(percWghtResp, lResp, predcoef[:], SmplLPCOrder, e.impLpcBuf)
@@ -1597,7 +1607,6 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 		}
 	}
 
-	excLpc := make([]float32, fcbSubfrlen)
 	copy(excLpc, excFcb[:fcbSubfrlen])
 	if voiced {
 		var acbGain [acbgM]float32
@@ -1650,10 +1659,17 @@ func (e *CelpEncoder) EncodeSubframe(resLpc []float32, predcoef *[17]float32, pe
 	if nMain < 0 {
 		nMain = 0
 	}
-	pulsesFec := append([]int16(nil), pulses[smplCelpIdxFec][:nFec]...)
-	pulsesMain := append([]int16(nil), pulses[smplCelpIdxMain][:nMain]...)
+	var pulsesFec, pulsesMain []int16
+	if nFec > 0 {
+		copy(pulsesBuf[smplCelpIdxFec][:nFec], pulses[smplCelpIdxFec][:nFec])
+		pulsesFec = pulsesBuf[smplCelpIdxFec][:nFec]
+	}
+	if nMain > 0 {
+		copy(pulsesBuf[smplCelpIdxMain][:nMain], pulses[smplCelpIdxMain][:nMain])
+		pulsesMain = pulsesBuf[smplCelpIdxMain][:nMain]
+	}
 
-	return CelpSubframeOut{
+	*dst = CelpSubframeOut{
 		Pulses:  [smplCelpMaxRates][]int16{pulsesFec, pulsesMain},
 		NPulses: nPulses,
 		AcbIdx:  acbIdx,
