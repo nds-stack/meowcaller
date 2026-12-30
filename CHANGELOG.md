@@ -49,6 +49,12 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- `addPulse` now aliases the read/write `fcbState` once and slices its arrays
+  to `fcbSubfrlen`, folds the zero-`pitchSharp` den copy and `dDen` offset
+  into a single pass, uses `copy` for pulse metadata, and keeps the `q` /
+  `sortIx` work arrays on `fcbSearchScratch` instead of zeroing them per
+  call. Output stays bit-identical; local CPU profiling drops `addPulse` flat
+  share from ~15% to ~10% of encode.
 - CELP leaf math hot paths are faster with the same arithmetic order:
   `celpDotProd` reslices its inputs once and unrolls two iterations (bounds
   checks removed, still inlined) and `celpGetMaxiK` has a `k==1` fast path
