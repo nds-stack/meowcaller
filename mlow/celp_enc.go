@@ -178,7 +178,17 @@ func celpMulVecInplace(x, y []float32, l int) {
 
 func celpQ(num, den []float32, l int, q []float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L303-L307
-	for i := 0; i < l; i++ {
+	num = num[:l]
+	den = den[:l]
+	q = q[:l]
+	i := 0
+	for ; i+3 < l; i += 4 {
+		q[i] = (num[i] * num[i]) / den[i]
+		q[i+1] = (num[i+1] * num[i+1]) / den[i+1]
+		q[i+2] = (num[i+2] * num[i+2]) / den[i+2]
+		q[i+3] = (num[i+3] * num[i+3]) / den[i+3]
+	}
+	for ; i < l; i++ {
 		q[i] = (num[i] * num[i]) / den[i]
 	}
 }
@@ -892,11 +902,12 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 	fcbSubfrlen := e.fcbSubfrlen
 	percRespLen := e.percRespLen
 
-	fcbPosNew := sc.fcbs[fcbIdxIn].posNew
-	fcbSignNew := sc.fcbs[fcbIdxIn].signNew
-	fcbNPulses := sc.fcbs[fcbIdxIn].nPulses
-	fcbStateIdx := sc.fcbs[fcbIdxIn].fcbStateIdx
-	fcbSgntrBase := sc.fcbs[fcbIdxIn].sgntr
+	f := &sc.fcbs[fcbIdxIn]
+	fcbPosNew := f.posNew
+	fcbSignNew := f.signNew
+	fcbNPulses := f.nPulses
+	fcbStateIdx := f.fcbStateIdx
+	fcbSgntrBase := f.sgntr
 
 	ri := sc.readIdx
 	wi := sc.writeIdx
@@ -905,54 +916,56 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 	dst := &sc.fcbStates[wi][idx]
 
 	add := dAbs[fcbPosNew]
-	numDst := dst.num[:fcbSubfrlen]
 	numSrc := src.num[:fcbSubfrlen]
-	for i := range numSrc {
-		numDst[i] = numSrc[i] + add
-	}
-	denDst := dst.den[:fcbSubfrlen]
+	numDst := dst.num[:fcbSubfrlen]
 	denSrc := src.den[:fcbSubfrlen]
+	denDst := dst.den[:fcbSubfrlen]
+	q := sc.q[:fcbSubfrlen]
+	sign2 := 2.0 * fcbSignNew
 
 	if pitchSharp == 0.0 {
 		nz0, nz1 := celpNonZeroRange(fcbPosNew, percRespLen, fcbSubfrlen)
 		colOff := celpPhiColOffset(fcbPosNew)
+		phiBase := int(colOff)
 		var dDen float32
 		pulses := int(fcbNPulses)
 		pulsePos := src.pulsePositions[:pulses]
 		pulseSgn := src.pulseSigns[:pulses]
 		for i := range pulsePos {
-			dDen += e.phiFlip[int(colOff+pulsePos[i])] * pulseSgn[i]
+			dDen += e.phiFlip[phiBase+int(pulsePos[i])] * pulseSgn[i]
 		}
-		dDen *= 2.0 * fcbSignNew
-		dDen += e.phiFlip[int(colOff+fcbPosNew)]
-		for i := range denDst {
-			denDst[i] = denSrc[i] + dDen
-		}
-		denSeg := denDst[nz0:nz1]
-		signSeg := dSign[nz0:nz1]
-		phiSeg := e.phiFlip[int(colOff)+nz0 : int(colOff)+nz1]
-		for i := range denSeg {
-			denSeg[i] += 2.0 * fcbSignNew * signSeg[i] * phiSeg[i]
+		dDen *= sign2
+		dDen += e.phiFlip[phiBase+int(fcbPosNew)]
+		phiWin := e.phiFlip[phiBase : phiBase+fcbSubfrlen]
+		for i := 0; i < fcbSubfrlen; i++ {
+			num := numSrc[i] + add
+			numDst[i] = num
+			den := denSrc[i] + dDen
+			if i >= nz0 && i < nz1 {
+				den += sign2 * dSign[i] * phiWin[i]
+			}
+			denDst[i] = den
+			q[i] = (num * num) / den
 		}
 	} else {
-		copy(denDst, denSrc)
 		var g1 float32
 		var dDen float32
 		g1 = 1.0
+		pulses := int(fcbNPulses)
+		pulsePos := src.pulsePositions[:pulses]
+		pulseSgn := src.pulseSigns[:pulses]
 		for pos := fcbPosNew; pos < int32(fcbSubfrlen); pos += lag {
 			colOff := celpPhiColOffset(pos)
-			for i := 0; i < int(fcbNPulses); i++ {
+			for i := range pulsePos {
 				g2 := g1
-				pulsePos := sc.fcbStates[ri][fcbStateIdx].pulsePositions[i]
-				pulseSgn := sc.fcbStates[ri][fcbStateIdx].pulseSigns[i]
-				for posq := pulsePos; posq < int32(fcbSubfrlen); posq += lag {
-					dDen += g2 * e.phiFlip[int(colOff+posq)] * pulseSgn
+				for posq := pulsePos[i]; posq < int32(fcbSubfrlen); posq += lag {
+					dDen += g2 * e.phiFlip[int(colOff+posq)] * pulseSgn[i]
 					g2 *= pitchSharp
 				}
 			}
 			g1 *= pitchSharp
 		}
-		dDen *= 2.0 * fcbSignNew
+		dDen *= sign2
 		g1 = 1.0
 		for pos1 := fcbPosNew; pos1 < int32(fcbSubfrlen); pos1 += lag {
 			colOff := celpPhiColOffset(pos1)
@@ -962,9 +975,6 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 				g2 *= pitchSharp
 			}
 			g1 *= pitchSharp
-		}
-		for i := range denDst {
-			denDst[i] += dDen
 		}
 		var ddDenBuf [smplMaxSfLen]float32
 		ddDen := ddDenBuf[:]
@@ -989,8 +999,12 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 			}
 			g1 *= pitchSharp
 		}
-		for i := range denDst {
-			denDst[i] += 2.0 * fcbSignNew * dSign[i] * ddDen[i]
+		for i := 0; i < fcbSubfrlen; i++ {
+			num := numSrc[i] + add
+			numDst[i] = num
+			den := (denSrc[i] + dDen) + sign2*dSign[i]*ddDen[i]
+			denDst[i] = den
+			q[i] = (num * num) / den
 		}
 	}
 
@@ -1002,8 +1016,6 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 	dst.pulseSigns[fcbNPulses] = fcbSignNew
 
 	newNPulses := fcbNPulses + 1
-	q := sc.q[:fcbSubfrlen]
-	celpQ(numDst, denDst, fcbSubfrlen, q)
 	sortIx := sc.sortIx[:]
 	celpGetMaxiK(q, sortIx, fcbSubfrlen, numsurv)
 	for i := 0; i < numsurv; i++ {
