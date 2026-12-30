@@ -91,6 +91,139 @@ func TestPitchEstimatorGroundTruth(t *testing.T) {
 
 func absf32(x float32) float32 { return float32(math.Abs(float64(x))) }
 
+func peCalcCE2Reference(c, e2, ltpbuf []float32, ltpbufLen, numsubfrs int) {
+	t := ltpbufLen - peLagSubfrlenStage1*numsubfrs
+	for sf := 0; sf < numsubfrs; sf++ {
+		tgt := ltpbuf[t : t+20]
+		reg0 := t - peMinpitchStage1
+		for i := 0; i < peNumLagsStage1; i++ {
+			var r float32
+			for j := 0; j < 20; j++ {
+				r += tgt[j] * ltpbuf[reg0-i+j]
+			}
+			c[sf*peNumLagsStage1+i] = r
+		}
+		var nrg float32
+		for j := 0; j < 20; j++ {
+			nrg += tgt[j] * tgt[j]
+		}
+		e2[sf] = maxF32(nrg, 1e-9)
+		t += peLagSubfrlenStage1
+	}
+}
+
+func TestPeCalcCE2(t *testing.T) {
+	buf := make([]float32, 400)
+	for i := range buf {
+		buf[i] = float32(math.Sin(float64(i)*0.31)+math.Cos(float64(i)*0.07)) * 0.25
+	}
+	cGot := make([]float32, 8*peNumLagsStage1)
+	eGot := make([]float32, 8)
+	peCalcCE2(cGot, eGot, buf, 326, 8)
+	cWant := make([]float32, len(cGot))
+	eWant := make([]float32, len(eGot))
+	peCalcCE2Reference(cWant, eWant, buf, 326, 8)
+	for i := range cWant {
+		if math.Float32bits(cGot[i]) != math.Float32bits(cWant[i]) {
+			t.Fatalf("c[%d]: got %v want %v", i, cGot[i], cWant[i])
+		}
+	}
+	for i := range eWant {
+		if math.Float32bits(eGot[i]) != math.Float32bits(eWant[i]) {
+			t.Fatalf("e[%d]: got %v want %v", i, eGot[i], eWant[i])
+		}
+	}
+}
+
+func peUpsampCReference(buf []float32, xEnd, yEnd, length int) {
+	f0 := peInterpolFiltC[0]
+	f1 := peInterpolFiltC[1]
+	f2 := peInterpolFiltC[2]
+	f3 := peInterpolFiltC[3]
+	xi := xEnd
+	yi := yEnd
+	for k := 0; k < length; k++ {
+		var tmp float32
+		tmp += (buf[xi-3] + buf[xi+4]) * f0
+		tmp += (buf[xi-2] + buf[xi+3]) * f1
+		tmp += (buf[xi-1] + buf[xi+2]) * f2
+		tmp += (buf[xi] + buf[xi+1]) * f3
+		buf[yi] = tmp
+		buf[yi-1] = buf[xi]
+		yi -= 2
+		xi--
+	}
+}
+
+func peUpsampEReference(buf []float32, xEnd, yEnd, length int) {
+	xi := xEnd
+	yi := yEnd
+	for k := 0; k < length; k++ {
+		v := (buf[xi] + buf[xi+1]) * 0.5
+		buf[yi] = v
+		yi--
+		buf[yi] = buf[xi]
+		yi--
+		xi--
+	}
+}
+
+func TestPeDotProd40Quad(t *testing.T) {
+	a := make([]float32, 80)
+	b := make([]float32, 400)
+	for i := range a {
+		a[i] = float32(math.Sin(float64(i)*0.11)) * 0.7
+	}
+	for i := range b {
+		b[i] = float32(math.Cos(float64(i)*0.13)) * 0.5
+	}
+	got := peDotProd40Quad(a, b[1:], b[11:], b[50:], b[200:])
+	want := [4]float32{
+		peDotProd40(a, b[1:]), peDotProd40(a, b[11:]),
+		peDotProd40(a, b[50:]), peDotProd40(a, b[200:]),
+	}
+	for i := range want {
+		if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+			t.Fatalf("idx %d: got %v want %v", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPeUpsampCores(t *testing.T) {
+	cases := []struct{ n, xEnd, yEnd, length int }{
+		{600, 200, 550, 32},
+		{600, 150, 500, 29},
+		{200, 50, 150, 1},
+		{400, 80, 350, 4},
+		{2500, 43, 75, 32},
+		{2500, 433, 651, 32},
+	}
+	for _, tc := range cases {
+		base := make([]float32, tc.n)
+		for i := range base {
+			base[i] = float32(math.Sin(float64(i)*0.17)+math.Cos(float64(i)*0.05)) * 0.4
+		}
+		want := append([]float32(nil), base...)
+		got := append([]float32(nil), base...)
+		peUpsampCReference(want, tc.xEnd, tc.yEnd, tc.length)
+		peUpsampCCore(got, tc.xEnd, tc.yEnd, tc.length)
+		for i := range want {
+			if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+				t.Fatalf("C %+v idx=%d: got %v want %v", tc, i, got[i], want[i])
+			}
+		}
+		want = append([]float32(nil), base...)
+		got = append([]float32(nil), base...)
+		peUpsampEReference(want, tc.xEnd, tc.yEnd, tc.length)
+		peUpsampECore(got, tc.xEnd, tc.yEnd, tc.length)
+		for i := range want {
+			if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+				t.Fatalf("E %+v idx=%d: got %v want %v", tc, i, got[i], want[i])
+			}
+		}
+	}
+}
+
 func TestPeGetMaxiK(t *testing.T) {
 	x := []float32{1, 3, 2, 3, 1}
 	var taken [8]bool

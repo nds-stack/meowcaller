@@ -150,7 +150,20 @@ var peInterpolFiltC = [2 * peInterpolDelayC]float32{
 func peUpsampECore(buf []float32, xEnd, yEnd, length int) {
 	xi := xEnd
 	yi := yEnd
-	for k := 0; k < length; k++ {
+	k := 0
+	for ; k+3 < length; k += 4 {
+		buf[yi] = (buf[xi] + buf[xi+1]) * 0.5
+		buf[yi-1] = buf[xi]
+		buf[yi-2] = (buf[xi-1] + buf[xi]) * 0.5
+		buf[yi-3] = buf[xi-1]
+		buf[yi-4] = (buf[xi-2] + buf[xi-1]) * 0.5
+		buf[yi-5] = buf[xi-2]
+		buf[yi-6] = (buf[xi-3] + buf[xi-2]) * 0.5
+		buf[yi-7] = buf[xi-3]
+		xi -= 4
+		yi -= 8
+	}
+	for ; k < length; k++ {
 		v := (buf[xi] + buf[xi+1]) * 0.5
 		buf[yi] = v
 		yi--
@@ -168,7 +181,44 @@ func peUpsampCCore(buf []float32, xEnd, yEnd, length int) {
 	f3 := peInterpolFiltC[3]
 	xi := xEnd
 	yi := yEnd
-	for k := 0; k < length; k++ {
+	k := 0
+	for ; k+3 < length; k += 4 {
+		var t0 float32
+		t0 += (buf[xi-3] + buf[xi+4]) * f0
+		t0 += (buf[xi-2] + buf[xi+3]) * f1
+		t0 += (buf[xi-1] + buf[xi+2]) * f2
+		t0 += (buf[xi] + buf[xi+1]) * f3
+		buf[yi] = t0
+		buf[yi-1] = buf[xi]
+
+		var t1 float32
+		t1 += (buf[xi-4] + buf[xi+3]) * f0
+		t1 += (buf[xi-3] + buf[xi+2]) * f1
+		t1 += (buf[xi-2] + buf[xi+1]) * f2
+		t1 += (buf[xi-1] + buf[xi]) * f3
+		buf[yi-2] = t1
+		buf[yi-3] = buf[xi-1]
+
+		var t2 float32
+		t2 += (buf[xi-5] + buf[xi+2]) * f0
+		t2 += (buf[xi-4] + buf[xi+1]) * f1
+		t2 += (buf[xi-3] + buf[xi]) * f2
+		t2 += (buf[xi-2] + buf[xi-1]) * f3
+		buf[yi-4] = t2
+		buf[yi-5] = buf[xi-2]
+
+		var t3 float32
+		t3 += (buf[xi-6] + buf[xi+1]) * f0
+		t3 += (buf[xi-5] + buf[xi]) * f1
+		t3 += (buf[xi-4] + buf[xi-1]) * f2
+		t3 += (buf[xi-3] + buf[xi-2]) * f3
+		buf[yi-6] = t3
+		buf[yi-7] = buf[xi-3]
+
+		xi -= 4
+		yi -= 8
+	}
+	for ; k < length; k++ {
 		var tmp float32
 		tmp += (buf[xi-3] + buf[xi+4]) * f0
 		tmp += (buf[xi-2] + buf[xi+3]) * f1
@@ -217,7 +267,49 @@ func peGetMaxiK(x []float32, k int, taken []bool, out []int) int {
 	if k <= 0 {
 		return 0
 	}
-	taken = taken[:len(x)]
+	n := len(x)
+	if n == 0 {
+		return 0
+	}
+	K := k
+	if K > n {
+		K = n
+	}
+	if K <= peNumstates1 {
+		var vals [peNumstates1]float32
+		count := 0
+		nan := false
+		for i, v := range x {
+			if v != v {
+				nan = true
+				break
+			}
+			if count < K {
+				p := count
+				for p > 0 && v > vals[p-1] {
+					vals[p] = vals[p-1]
+					out[p] = out[p-1]
+					p--
+				}
+				vals[p] = v
+				out[p] = i
+				count++
+			} else if v > vals[K-1] {
+				p := K - 1
+				for p > 0 && v > vals[p-1] {
+					vals[p] = vals[p-1]
+					out[p] = out[p-1]
+					p--
+				}
+				vals[p] = v
+				out[p] = i
+			}
+		}
+		if !nan {
+			return count
+		}
+	}
+	taken = taken[:n]
 	clear(taken)
 	count := 0
 	for c := 0; c < k; c++ {
@@ -273,6 +365,35 @@ func peDotProd40(a, b []float32) float32 {
 	return r
 }
 
+func peDotProd40Quad(a, b0, b1, b2, b3 []float32) [4]float32 {
+	a = a[:40]
+	b0 = b0[:40]
+	b1 = b1[:40]
+	b2 = b2[:40]
+	b3 = b3[:40]
+	var r0, r1, r2, r3 float32
+	for j := 0; j < 40; j += 4 {
+		a0, a1, a2, a3 := a[j], a[j+1], a[j+2], a[j+3]
+		r0 += a0 * b0[j]
+		r1 += a0 * b1[j]
+		r2 += a0 * b2[j]
+		r3 += a0 * b3[j]
+		r0 += a1 * b0[j+1]
+		r1 += a1 * b1[j+1]
+		r2 += a1 * b2[j+1]
+		r3 += a1 * b3[j+1]
+		r0 += a2 * b0[j+2]
+		r1 += a2 * b1[j+2]
+		r2 += a2 * b2[j+2]
+		r3 += a2 * b3[j+2]
+		r0 += a3 * b0[j+3]
+		r1 += a3 * b1[j+3]
+		r2 += a3 * b2[j+3]
+		r3 += a3 * b3[j+3]
+	}
+	return [4]float32{r0, r1, r2, r3}
+}
+
 // peCalcE1Inner is smpl_calc_E1: running energy of lag_subfrlen-length windows.
 func peCalcE1Inner(e1, ltpbuf []float32, t int, minpitch, maxpitch, lagSubfrlen int) {
 	numlags := maxpitch - minpitch + 1
@@ -311,9 +432,41 @@ func peCalcCE2(c, e2, ltpbuf []float32, ltpbufLen, numsubfrs int) {
 	for sf := 0; sf < numsubfrs; sf++ {
 		tgt := ltpbuf[t : t+20]
 		reg0 := t - peMinpitchStage1
-		for i := 0; i < peNumLagsStage1; i++ {
+		base := sf * peNumLagsStage1
+		i := 0
+		for ; i+3 < peNumLagsStage1; i += 4 {
+			r0 := ltpbuf[reg0-i : reg0-i+20]
+			r1 := ltpbuf[reg0-i-1 : reg0-i+19]
+			r2 := ltpbuf[reg0-i-2 : reg0-i+18]
+			r3 := ltpbuf[reg0-i-3 : reg0-i+17]
+			var a0, a1, a2, a3 float32
+			for j := 0; j < 20; j += 4 {
+				t0, t1, t2, t3 := tgt[j], tgt[j+1], tgt[j+2], tgt[j+3]
+				a0 += t0 * r0[j]
+				a1 += t0 * r1[j]
+				a2 += t0 * r2[j]
+				a3 += t0 * r3[j]
+				a0 += t1 * r0[j+1]
+				a1 += t1 * r1[j+1]
+				a2 += t1 * r2[j+1]
+				a3 += t1 * r3[j+1]
+				a0 += t2 * r0[j+2]
+				a1 += t2 * r1[j+2]
+				a2 += t2 * r2[j+2]
+				a3 += t2 * r3[j+2]
+				a0 += t3 * r0[j+3]
+				a1 += t3 * r1[j+3]
+				a2 += t3 * r2[j+3]
+				a3 += t3 * r3[j+3]
+			}
+			c[base+i] = a0
+			c[base+i+1] = a1
+			c[base+i+2] = a2
+			c[base+i+3] = a3
+		}
+		for ; i < peNumLagsStage1; i++ {
 			r := ltpbuf[reg0-i : reg0-i+20]
-			c[sf*peNumLagsStage1+i] = peDotProd(tgt, r, 20)
+			c[base+i] = peDotProd(tgt, r, 20)
 		}
 		t += peLagSubfrlenStage1
 		e2[sf] = maxF32(peDotProd(tgt, tgt, 20), 1e-9)
@@ -532,7 +685,14 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 		cRow := c[sf*numlagsC+offsetC0 : sf*numlagsC+offsetC0+numlagsCoarse]
 		eRow := e[sf*numlagsE+offsetE0 : sf*numlagsE+offsetE0+numlagsCoarse]
 		hRow := h[sf*numlagsCoarse : sf*numlagsCoarse+numlagsCoarse]
-		for i := range hRow {
+		i := 0
+		for ; i+3 < len(hRow); i += 4 {
+			hRow[i] = cRow[i] / eRow[i]
+			hRow[i+1] = cRow[i+1] / eRow[i+1]
+			hRow[i+2] = cRow[i+2] / eRow[i+2]
+			hRow[i+3] = cRow[i+3] / eRow[i+3]
+		}
+		for ; i < len(hRow); i++ {
 			hRow[i] = cRow[i] / eRow[i]
 		}
 	}
@@ -613,13 +773,38 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 					tmp := 0.5 * (sqrtE1[i] + sqrtE2)
 					e[ePtr+block*pePitchblock+i] = 0.5 * tmp * tmp
 				}
+				cBase := cPtr + block*pePitchblock
+				hBase := hPtr + block*pePitchblock
+				a := ltpBufHp[ltpOff : ltpOff+40]
+				var elig [pePitchblock]int
+				nElig := 0
 				for i := 0; i < pePitchblock; i++ {
-					if h[hPtr+block*pePitchblock+i] > hThres {
-						lag := peMinpitchLen + block*pePitchblock + i
-						a := ltpBufHp[ltpOff:]
-						b := ltpBufHp[ltpOff-lag:]
-						c[cPtr+block*pePitchblock+i] = 0.5 * peDotProd40(a, b)
+					if h[hBase+i] > hThres {
+						elig[nElig] = i
+						nElig++
 					}
+				}
+				lagBase := peMinpitchLen + block*pePitchblock
+				k := 0
+				for ; k+3 < nElig; k += 4 {
+					i0, i1, i2, i3 := elig[k], elig[k+1], elig[k+2], elig[k+3]
+					s0 := ltpOff - (lagBase + i0)
+					s1 := ltpOff - (lagBase + i1)
+					s2 := ltpOff - (lagBase + i2)
+					s3 := ltpOff - (lagBase + i3)
+					v := peDotProd40Quad(a,
+						ltpBufHp[s0:s0+40], ltpBufHp[s1:s1+40],
+						ltpBufHp[s2:s2+40], ltpBufHp[s3:s3+40])
+					c[cBase+i0] = 0.5 * v[0]
+					c[cBase+i1] = 0.5 * v[1]
+					c[cBase+i2] = 0.5 * v[2]
+					c[cBase+i3] = 0.5 * v[3]
+				}
+				for ; k < nElig; k++ {
+					i := elig[k]
+					lag := lagBase + i
+					b := ltpBufHp[ltpOff-lag:]
+					c[cBase+i] = 0.5 * peDotProd40(a, b)
 				}
 			}
 			mask <<= 1
@@ -650,7 +835,14 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 				hOut := h[hPtr+block*2*pePitchblock : hPtr+block*2*pePitchblock+2*pePitchblock]
 				cOut := c[cout : cout+2*pePitchblock]
 				eOut := e[eout : eout+2*pePitchblock]
-				for i := range hOut {
+				i := 0
+				for ; i+3 < len(hOut); i += 4 {
+					hOut[i] = cOut[i] / eOut[i]
+					hOut[i+1] = cOut[i+1] / eOut[i+1]
+					hOut[i+2] = cOut[i+2] / eOut[i+2]
+					hOut[i+3] = cOut[i+3] / eOut[i+3]
+				}
+				for ; i < len(hOut); i++ {
 					hOut[i] = cOut[i] / eOut[i]
 				}
 			}
@@ -679,14 +871,19 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 				if cacheIdx >= 0 && sc.lagindCache[cacheIdx] != 0 {
 					bestI = sc.lagindCache[cacheIdx] - 1
 				} else {
-					for v := range hComb {
-						hComb[v] = 0.0
-					}
+					clear(hComb)
 					for sf := startSf; sf < startSf+pblockseg.Seglens[n]; sf++ {
 						hPtr := sf*2*pePitchblock*pitchNumBlocks + pblockseg.Blocks[n]*2*pePitchblock
 						hRow := h[hPtr : hPtr+2*pePitchblock]
 						w := e2[sf]
-						for i := range hComb {
+						i := 0
+						for ; i+3 < len(hComb); i += 4 {
+							hComb[i] += hRow[i] * w
+							hComb[i+1] += hRow[i+1] * w
+							hComb[i+2] += hRow[i+2] * w
+							hComb[i+3] += hRow[i+3] * w
+						}
+						for ; i < len(hComb); i++ {
 							hComb[i] += hRow[i] * w
 						}
 					}

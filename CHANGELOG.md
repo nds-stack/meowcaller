@@ -38,8 +38,19 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
   `cs.percCorrs` directly to `buildLtpBuf`. `MlowEncode` on windows/amd64:
   `137501 -> 118878 B/op` and `470 -> 359 allocs/op`; output stays bit-identical.
 
-### mlow/pitch — `implemented` (output unchanged)
+### mlow/pitch - `implemented` (output unchanged)
 
+- Pitch estimator inner loops now batch independent work while preserving each
+  accumulator's exact add order: `peCalcCE2` evaluates four lags per pass, fine
+  search runs four qualifying `peDotProd40` calls per pass via
+  `peDotProd40Quad`, `peUpsampCCore`/`peUpsampECore` unroll four steps,
+  `peGetMaxiK` keeps a sorted top-k in one scan (old multi-scan fallback for
+  NaN/large k), and `SmplPitch` divides/combines four elements per iteration.
+  Output stays bit-identical; local windows/amd64 microbenchmark:
+  `peGetMaxiK` (187 items, k=24) ~4.4 us -> ~0.8 us, `peCalcCE2` ~11.5 us ->
+  ~6.5 us, `peUpsampCCore` ~69 ns -> ~49 ns per call. `TestPeCalcCE2`,
+  `TestPeDotProd40Quad`, `TestPeUpsampCores`, and `TestPeGetMaxiK` lock the
+  arithmetic.
 - Pitch estimator hot paths are faster with the same arithmetic order:
   `peDotProd`/`peDotProd40` reslice their inputs once and unroll while
   staying inlined, `peUpsampCCore` and `pePitchDownsample` hoist coefficients
