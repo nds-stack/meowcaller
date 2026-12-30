@@ -27,6 +27,29 @@ func TestCelpGetMaxiK(t *testing.T) {
 	}
 }
 
+func TestCelpGetMaxiKOrder(t *testing.T) {
+	cases := []struct {
+		x    []float32
+		k    int
+		want []int32
+	}{
+		{[]float32{2, 3, 3, 1}, 4, []int32{1, 2, 0, 3}},
+		{[]float32{2, 3, 3, 1}, 6, []int32{1, 2, 0, 3, 0, 0}},
+		{[]float32{1, float32(math.NaN()), 2}, 3, []int32{2, 0, 1}},
+		{[]float32{1, 3, 2}, 1, []int32{1}},
+		{[]float32{}, 2, []int32{0, 0}},
+	}
+	for ci, tc := range cases {
+		idx := make([]int32, tc.k)
+		celpGetMaxiK(tc.x, idx, len(tc.x), tc.k)
+		for i := range tc.want {
+			if idx[i] != tc.want[i] {
+				t.Fatalf("case %d idx=%d: got %v want %v", ci, i, idx, tc.want)
+			}
+		}
+	}
+}
+
 func celpFiltMaReference(x []float32, xBase, n int, coef []float32, coefLen int, y []float32) {
 	var i int
 	if coef[0] == 1.0 {

@@ -69,6 +69,13 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- `celpGetMaxiK` now maintains a sorted top-k during one scan for finite
+  inputs instead of rescanning with a `taken` mask for every pick, while
+  preserving descending selection order and lowest-index ties; any NaN input
+  falls back to the original scan. Output stays bit-identical; local
+  windows/amd64 microbenchmark at 80 values / k=8 drops from ~960 ns to ~150 ns
+  per call. `TestCelpGetMaxiKOrder` locks ties, NaN, k=1, padding, and empty
+  input.
 - `celpFiltMa` now computes eight outputs per coefficient pass so their
   accumulators stay in registers, reslices the input history/coefficient/output
   ranges once, and keeps a scalar tail for the remaining outputs. The
