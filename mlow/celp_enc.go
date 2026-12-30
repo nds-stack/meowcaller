@@ -97,8 +97,15 @@ var celpFcbgVDeltaDcmf = [fcbgVDeltaN]uint8{
 
 func celpDotProd(a, b []float32, l int) float32 {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L202-L208
+	a = a[:l]
+	b = b[:l]
 	var r float32
-	for i := 0; i < l; i++ {
+	i := 0
+	for ; i+1 < l; i += 2 {
+		r += a[i] * b[i]
+		r += a[i+1] * b[i+1]
+	}
+	if i < l {
 		r += a[i] * b[i]
 	}
 	return r
@@ -287,20 +294,52 @@ func celpGetMaxi(x []float32, xLen int) int {
 
 func celpGetMaxiK(x []float32, idx []int32, xLen, k int) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L445-L462
+	if k <= 0 {
+		return
+	}
+	if xLen < 0 {
+		xLen = 0
+	}
+	if k == 1 {
+		bi := 0
+		if xLen > 0 {
+			xs := x[:xLen]
+			best := xs[0]
+			for n := 1; n < xLen; n++ {
+				if xs[n] > best {
+					best = xs[n]
+					bi = n
+				}
+			}
+		}
+		idx[0] = int32(bi)
+		return
+	}
 	var takenBuf [smplMaxSfLen]bool
-	taken := takenBuf[:]
-	if xLen > len(takenBuf) {
+	var taken []bool
+	if xLen <= len(takenBuf) {
+		taken = takenBuf[:xLen]
+	} else {
 		taken = make([]bool, xLen)
 	}
+	xs := x[:xLen]
 	for kk := 0; kk < k; kk++ {
-		var best float32 = -math.MaxFloat32
-		bi := 0
-		found := false
+		bi := -1
 		for n := 0; n < xLen; n++ {
-			if !taken[n] && (!found || x[n] > best) {
-				best = x[n]
+			if !taken[n] {
 				bi = n
-				found = true
+				break
+			}
+		}
+		if bi < 0 {
+			idx[kk] = 0
+			continue
+		}
+		best := xs[bi]
+		for n := bi + 1; n < xLen; n++ {
+			if !taken[n] && xs[n] > best {
+				best = xs[n]
+				bi = n
 			}
 		}
 		taken[bi] = true

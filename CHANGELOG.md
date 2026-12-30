@@ -49,6 +49,12 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- CELP leaf math hot paths are faster with the same arithmetic order:
+  `celpDotProd` reslices its inputs once and unrolls two iterations (bounds
+  checks removed, still inlined) and `celpGetMaxiK` has a `k==1` fast path
+  and starts its max scan after the first untaken index. Output stays
+  bit-identical; local microbenchmarks on windows/amd64 show ~30% less time
+  per `celpMultSymtoepl2` call and ~25% less for `celpGetMaxiK` (k=8).
 - Per-subframe CELP encode scratch is now reused instead of allocated:
   `acbgParams.acbBasisPhi` is a fixed array, `calcAcbGain` writes the
   Toeplitz product directly into it, `EncodeSubframe` uses a stack
