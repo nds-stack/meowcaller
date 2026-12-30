@@ -308,6 +308,12 @@ func NewPercModelState() *PercModelState {
 // SmplPercModel: windowed power spectrum → bidirectional masking smooth → inverse →
 // 1/NFFT scale. Returns the first lenR autocorrelation lags. buf advances as the C.
 func SmplPercModel(state *PercModelState, xsubfr []float32, xsubfrLen int, frameMs int32, isLastSubfr int32, lenR int) []float32 {
+	r := make([]float32, lenR)
+	smplPercModelInto(state, xsubfr, xsubfrLen, frameMs, isLastSubfr, r)
+	return r
+}
+
+func smplPercModelInto(state *PercModelState, xsubfr []float32, xsubfrLen int, frameMs int32, isLastSubfr int32, r []float32) {
 	srcOff := xsubfrLen - (winNextWbLongLen - winNextWbLen)
 	keep := percwNfft - xsubfrLen
 	copy(state.buf[0:keep], state.buf[srcOff:srcOff+keep])
@@ -330,9 +336,7 @@ func SmplPercModel(state *PercModelState, xsubfr []float32, xsubfrLen int, frame
 	smthFilt(f, state.smthcoef)
 	rfftBackwardOrdered(f, bufWin)
 
-	r := make([]float32, lenR)
-	percScaleVec(bufWin, r, lenR, 1.0/float32(percwNfft))
-	return r
+	percScaleVec(bufWin, r, len(r), 1.0/float32(percwNfft))
 }
 
 // SmplPercAc2a: ma2 (b={pe, 1+pe^2, pe}) on R[1..] then Levinson + rc2a → A[0..percRespLen].

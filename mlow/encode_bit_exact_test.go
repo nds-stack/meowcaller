@@ -1,6 +1,7 @@
 package mlow
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"math/rand"
@@ -38,5 +39,32 @@ func TestMlowEncodeBitExact(t *testing.T) {
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != want {
 		t.Fatalf("encoded frame hash = %s, want %s", got, want)
+	}
+}
+
+func TestMlowEncodeScratchReuseAfterReset(t *testing.T) {
+	rng := rand.New(rand.NewSource(9))
+	frames := make([][]float32, 12)
+	for i := range frames {
+		frames[i] = perfSignal(i, rng)
+	}
+	enc := NewMlowEncoder()
+	first := make([][]byte, len(frames))
+	for i, frame := range frames {
+		b, err := enc.Encode(frame)
+		if err != nil {
+			t.Fatalf("frame %d: %v", i, err)
+		}
+		first[i] = b
+	}
+	enc.Reset()
+	for i, frame := range frames {
+		got, err := enc.Encode(frame)
+		if err != nil {
+			t.Fatalf("reset frame %d: %v", i, err)
+		}
+		if !bytes.Equal(got, first[i]) {
+			t.Fatalf("reset frame %d: output changed after Reset", i)
+		}
 	}
 }

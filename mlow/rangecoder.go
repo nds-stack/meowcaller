@@ -322,6 +322,22 @@ func NewRangeEncoder(size int) *RangeEncoder {
 	}
 }
 
+func (e *RangeEncoder) reset(size int) {
+	if cap(e.buf) < size {
+		e.buf = make([]byte, size)
+	} else {
+		e.buf = e.buf[:size]
+	}
+	clear(e.buf)
+	*e = RangeEncoder{
+		buf:        e.buf,
+		storage:    uint32(size),
+		nbitsTotal: ecCodeBits + 1,
+		rng:        ecCodeTop,
+		rem:        -1,
+	}
+}
+
 // Err returns the sticky encode error (-1 on failure).
 func (e *RangeEncoder) Err() int32 {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/rangecoder.rs#L330-L332

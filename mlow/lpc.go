@@ -80,15 +80,31 @@ func genCosWin(n int) []float32 {
 // smplWindowLPC20 applies the 20 ms LPC analysis window to a raw analysis buffer,
 // producing the windowed buffer the autocorrelation FFT consumes. useLongWin
 // selects the 64-tap vs 32-tap trailing cosine taper.
+var (
+	lpcWinOnce   sync.Once
+	lpcWin1      []float32
+	lpcWin3Long  []float32
+	lpcWin3Short []float32
+)
+
+func lpcWindows() ([]float32, []float32, []float32) {
+	lpcWinOnce.Do(func() {
+		lpcWin1 = genSinWin(smplLPCWin120msLen)
+		lpcWin3Long = genCosWin(smplWin3LongLen)
+		lpcWin3Short = genCosWin(smplWin3ShortLen)
+	})
+	return lpcWin1, lpcWin3Long, lpcWin3Short
+}
+
 func smplWindowLPC20(input *[SmplLPCBufLen]float32, useLongWin bool) [SmplLPCBufLen]float32 {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/smpl_lpc.rs#L55-L90
-	win1 := genSinWin(smplLPCWin120msLen)
+	win1, win3Long, win3Short := lpcWindows()
 	var win3 []float32
 	var win3len int
 	if useLongWin {
-		win3, win3len = genCosWin(smplWin3LongLen), smplWin3LongLen
+		win3, win3len = win3Long, smplWin3LongLen
 	} else {
-		win3, win3len = genCosWin(smplWin3ShortLen), smplWin3ShortLen
+		win3, win3len = win3Short, smplWin3ShortLen
 	}
 	var out [SmplLPCBufLen]float32
 	for i := 0; i < smplLPCWin120msLen; i++ {
@@ -205,8 +221,15 @@ func bruteDct(t *dctTables, f2 []float64, order int, r []float64) {
 // with C0[0] *= (1+reg). Each rc[k] is truncated to f32, matching the reference.
 func ac2rcDbl(corr []float64, order int, reg float32, rc []float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/smpl_lpc.rs#L190-L220
-	c0 := make([]float64, order+1)
-	c1 := make([]float64, order+1)
+	var c0Buf, c1Buf [SmplLPCOrder + 1]float64
+	var c0, c1 []float64
+	if order+1 <= len(c0Buf) {
+		c0 = c0Buf[:order+1]
+		c1 = c1Buf[:order+1]
+	} else {
+		c0 = make([]float64, order+1)
+		c1 = make([]float64, order+1)
+	}
 	copy(c0, corr[:order+1])
 	c0[0] *= float64(1.0 + reg)
 	copy(c1, c0[:order+1])
@@ -281,7 +304,8 @@ func smplLPCAnalyzeWithF2(windowed *[SmplLPCBufLen]float32) ([SmplLPCOrder + 1]f
 	for i := 1; i < SmplLPCNFFT/2; i++ {
 		f2[i] = f[2*i]*f[2*i] + f[2*i+1]*f[2*i+1]
 	}
-	f2d := make([]float64, SmplFLen)
+	var f2dBuf [SmplFLen]float64
+	f2d := f2dBuf[:]
 	for i := 0; i < SmplFLen; i++ {
 		f2d[i] = float64(f2[i])
 	}
@@ -473,8 +497,15 @@ func silkA2NLSFInit(aQ16, p, q []int32, dd int) {
 func silkA2NLSF(nlsf, aQ16 []int32, d int) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/674e85164b35ca19115dfebcf605708d15951ee7/wacore/src/voip/mlow/smpl_lpc.rs#L494-L589
 	dd := d >> 1
-	p := make([]int32, dd+1)
-	q := make([]int32, dd+1)
+	var pBuf, qBuf [SmplLPCOrder/2 + 1]int32
+	var p, q []int32
+	if dd+1 <= len(pBuf) {
+		p = pBuf[:dd+1]
+		q = qBuf[:dd+1]
+	} else {
+		p = make([]int32, dd+1)
+		q = make([]int32, dd+1)
+	}
 	silkA2NLSFInit(aQ16, p, q, dd)
 
 	useQ := false
