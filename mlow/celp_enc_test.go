@@ -27,6 +27,56 @@ func TestCelpGetMaxiK(t *testing.T) {
 	}
 }
 
+func celpFiltMaReference(x []float32, xBase, n int, coef []float32, coefLen int, y []float32) {
+	var i int
+	if coef[0] == 1.0 {
+		for k := 0; k < n; k++ {
+			y[k] = x[xBase+k] + coef[1]*x[xBase+k-1]
+		}
+		i = 2
+	} else {
+		for k := 0; k < n; k++ {
+			y[k] = coef[0] * x[xBase+k]
+		}
+		i = 1
+	}
+	for i < coefLen {
+		for k := 0; k < n; k++ {
+			y[k] += coef[i] * x[xBase+k-i]
+		}
+		i++
+	}
+}
+
+func TestCelpFiltMa(t *testing.T) {
+	x := make([]float32, 256)
+	for i := range x {
+		x[i] = float32((i*7)%19-9) * 0.07
+	}
+	const xBase = 40
+	for _, coefLen := range []int{2, 3, 8, 32} {
+		for _, first := range []float32{1.0, 0.75} {
+			coef := make([]float32, coefLen)
+			for i := range coef {
+				coef[i] = float32((i*5)%11-5) * 0.03
+			}
+			coef[0] = first
+			for _, n := range []int{1, 7, 8, 9, 17, 32} {
+				got := make([]float32, n)
+				want := make([]float32, n)
+				celpFiltMa(x, xBase, n, coef, coefLen, got)
+				celpFiltMaReference(x, xBase, n, coef, coefLen, want)
+				for i := range want {
+					if math.Float32bits(got[i]) != math.Float32bits(want[i]) {
+						t.Fatalf("coefLen=%d first=%v n=%d idx=%d: %v != %v",
+							coefLen, first, n, i, got[i], want[i])
+					}
+				}
+			}
+		}
+	}
+}
+
 // TestCelpEncodeUnvoicedRuns: unvoiced subframe (lags[1]<=0) → acb_idx[MAIN]==-1,
 // exc_lpc length == fcb_subfrlen, n_pulses>=0. Mirrors encode_unvoiced_runs.
 func TestCelpEncodeUnvoicedRuns(t *testing.T) {

@@ -221,23 +221,87 @@ func celpFiltAr16(x []float32, n int, coef []float32, yBase int, y []float32) {
 // celpFiltMa: MA filter; (coefLen-1) history samples sit before x[xBase]. x != y.
 func celpFiltMa(x []float32, xBase, n int, coef []float32, coefLen int, y []float32) {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_celp.rs#L350-L370
-	var i int
-	if coef[0] == 1.0 {
-		for k := 0; k < n; k++ {
-			y[k] = x[xBase+k] + coef[1]*x[xBase+k-1]
+	off := coefLen - 1
+	xs := x[xBase-off : xBase+n]
+	cs := coef[:coefLen]
+	ys := y[:n]
+	k := 0
+	if cs[0] == 1.0 {
+		c1 := cs[1]
+		for ; k+7 < n; k += 8 {
+			r0 := xs[k+off] + c1*xs[k+off-1]
+			r1 := xs[k+1+off] + c1*xs[k+off]
+			r2 := xs[k+2+off] + c1*xs[k+1+off]
+			r3 := xs[k+3+off] + c1*xs[k+2+off]
+			r4 := xs[k+4+off] + c1*xs[k+3+off]
+			r5 := xs[k+5+off] + c1*xs[k+4+off]
+			r6 := xs[k+6+off] + c1*xs[k+5+off]
+			r7 := xs[k+7+off] + c1*xs[k+6+off]
+			for i := 2; i < coefLen; i++ {
+				ci := cs[i]
+				r0 += ci * xs[k+off-i]
+				r1 += ci * xs[k+1+off-i]
+				r2 += ci * xs[k+2+off-i]
+				r3 += ci * xs[k+3+off-i]
+				r4 += ci * xs[k+4+off-i]
+				r5 += ci * xs[k+5+off-i]
+				r6 += ci * xs[k+6+off-i]
+				r7 += ci * xs[k+7+off-i]
+			}
+			ys[k] = r0
+			ys[k+1] = r1
+			ys[k+2] = r2
+			ys[k+3] = r3
+			ys[k+4] = r4
+			ys[k+5] = r5
+			ys[k+6] = r6
+			ys[k+7] = r7
 		}
-		i = 2
-	} else {
-		for k := 0; k < n; k++ {
-			y[k] = coef[0] * x[xBase+k]
+		for ; k < n; k++ {
+			res := xs[k+off] + c1*xs[k+off-1]
+			for i := 2; i < coefLen; i++ {
+				res += cs[i] * xs[k+off-i]
+			}
+			ys[k] = res
 		}
-		i = 1
+		return
 	}
-	for i < coefLen {
-		for k := 0; k < n; k++ {
-			y[k] += coef[i] * x[xBase+k-i]
+	c0 := cs[0]
+	for ; k+7 < n; k += 8 {
+		r0 := c0 * xs[k+off]
+		r1 := c0 * xs[k+1+off]
+		r2 := c0 * xs[k+2+off]
+		r3 := c0 * xs[k+3+off]
+		r4 := c0 * xs[k+4+off]
+		r5 := c0 * xs[k+5+off]
+		r6 := c0 * xs[k+6+off]
+		r7 := c0 * xs[k+7+off]
+		for i := 1; i < coefLen; i++ {
+			ci := cs[i]
+			r0 += ci * xs[k+off-i]
+			r1 += ci * xs[k+1+off-i]
+			r2 += ci * xs[k+2+off-i]
+			r3 += ci * xs[k+3+off-i]
+			r4 += ci * xs[k+4+off-i]
+			r5 += ci * xs[k+5+off-i]
+			r6 += ci * xs[k+6+off-i]
+			r7 += ci * xs[k+7+off-i]
 		}
-		i++
+		ys[k] = r0
+		ys[k+1] = r1
+		ys[k+2] = r2
+		ys[k+3] = r3
+		ys[k+4] = r4
+		ys[k+5] = r5
+		ys[k+6] = r6
+		ys[k+7] = r7
+	}
+	for ; k < n; k++ {
+		res := c0 * xs[k+off]
+		for i := 1; i < coefLen; i++ {
+			res += cs[i] * xs[k+off-i]
+		}
+		ys[k] = res
 	}
 }
 
