@@ -762,6 +762,8 @@ type fcbSearchScratch struct {
 	fcbCandidatesSize int
 	uniqueSgntr       [celpMaxNumsurv * celpMaxNumsurv]uint64
 	uniqueSgntrSize   int
+	q                 [smplMaxSfLen]float32
+	sortIx            [celpMaxNumsurv]int32
 }
 
 func newFcbSearchScratch() fcbSearchScratch {
@@ -798,32 +800,41 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 	ri := sc.readIdx
 	wi := sc.writeIdx
 
+	src := &sc.fcbStates[ri][fcbStateIdx]
+	dst := &sc.fcbStates[wi][idx]
+
 	add := dAbs[fcbPosNew]
-	for i := 0; i < fcbSubfrlen; i++ {
-		sc.fcbStates[wi][idx].num[i] = sc.fcbStates[ri][fcbStateIdx].num[i] + add
+	numDst := dst.num[:fcbSubfrlen]
+	numSrc := src.num[:fcbSubfrlen]
+	for i := range numSrc {
+		numDst[i] = numSrc[i] + add
 	}
-	for i := 0; i < fcbSubfrlen; i++ {
-		sc.fcbStates[wi][idx].den[i] = sc.fcbStates[ri][fcbStateIdx].den[i]
-	}
+	denDst := dst.den[:fcbSubfrlen]
+	denSrc := src.den[:fcbSubfrlen]
 
 	if pitchSharp == 0.0 {
 		nz0, nz1 := celpNonZeroRange(fcbPosNew, percRespLen, fcbSubfrlen)
 		colOff := celpPhiColOffset(fcbPosNew)
 		var dDen float32
-		for i := 0; i < int(fcbNPulses); i++ {
-			pos := sc.fcbStates[ri][fcbStateIdx].pulsePositions[i]
-			sgn := sc.fcbStates[ri][fcbStateIdx].pulseSigns[i]
-			dDen += e.phiFlip[int(colOff+pos)] * sgn
+		pulses := int(fcbNPulses)
+		pulsePos := src.pulsePositions[:pulses]
+		pulseSgn := src.pulseSigns[:pulses]
+		for i := range pulsePos {
+			dDen += e.phiFlip[int(colOff+pulsePos[i])] * pulseSgn[i]
 		}
 		dDen *= 2.0 * fcbSignNew
 		dDen += e.phiFlip[int(colOff+fcbPosNew)]
-		for i := 0; i < fcbSubfrlen; i++ {
-			sc.fcbStates[wi][idx].den[i] += dDen
+		for i := range denDst {
+			denDst[i] = denSrc[i] + dDen
 		}
-		for i := nz0; i < nz1; i++ {
-			sc.fcbStates[wi][idx].den[i] += 2.0 * fcbSignNew * dSign[i] * e.phiFlip[int(colOff)+i]
+		denSeg := denDst[nz0:nz1]
+		signSeg := dSign[nz0:nz1]
+		phiSeg := e.phiFlip[int(colOff)+nz0 : int(colOff)+nz1]
+		for i := range denSeg {
+			denSeg[i] += 2.0 * fcbSignNew * signSeg[i] * phiSeg[i]
 		}
 	} else {
+		copy(denDst, denSrc)
 		var g1 float32
 		var dDen float32
 		g1 = 1.0
@@ -851,8 +862,8 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 			}
 			g1 *= pitchSharp
 		}
-		for i := 0; i < fcbSubfrlen; i++ {
-			sc.fcbStates[wi][idx].den[i] += dDen
+		for i := range denDst {
+			denDst[i] += dDen
 		}
 		var ddDenBuf [smplMaxSfLen]float32
 		ddDen := ddDenBuf[:]
@@ -877,24 +888,23 @@ func (e *CelpEncoder) addPulse(sc *fcbSearchScratch, fcbIdxIn int, dAbs, dSign [
 			}
 			g1 *= pitchSharp
 		}
-		for i := 0; i < fcbSubfrlen; i++ {
-			sc.fcbStates[wi][idx].den[i] += 2.0 * fcbSignNew * dSign[i] * ddDen[i]
+		for i := range denDst {
+			denDst[i] += 2.0 * fcbSignNew * dSign[i] * ddDen[i]
 		}
 	}
 
-	for i := 0; i < int(fcbNPulses); i++ {
-		sc.fcbStates[wi][idx].pulsePositions[i] = sc.fcbStates[ri][fcbStateIdx].pulsePositions[i]
-		sc.fcbStates[wi][idx].pulseSigns[i] = sc.fcbStates[ri][fcbStateIdx].pulseSigns[i]
+	if fcbNPulses > 0 {
+		copy(dst.pulsePositions[:fcbNPulses], src.pulsePositions[:fcbNPulses])
+		copy(dst.pulseSigns[:fcbNPulses], src.pulseSigns[:fcbNPulses])
 	}
-	sc.fcbStates[wi][idx].pulsePositions[fcbNPulses] = fcbPosNew
-	sc.fcbStates[wi][idx].pulseSigns[fcbNPulses] = fcbSignNew
+	dst.pulsePositions[fcbNPulses] = fcbPosNew
+	dst.pulseSigns[fcbNPulses] = fcbSignNew
 
 	newNPulses := fcbNPulses + 1
-	var qBuf [smplMaxSfLen]float32
-	q := qBuf[:]
-	celpQ(sc.fcbStates[wi][idx].num[:], sc.fcbStates[wi][idx].den[:], fcbSubfrlen, q)
-	var sortIx [celpMaxNumsurv]int32
-	celpGetMaxiK(q, sortIx[:], fcbSubfrlen, numsurv)
+	q := sc.q[:fcbSubfrlen]
+	celpQ(numDst, denDst, fcbSubfrlen, q)
+	sortIx := sc.sortIx[:]
+	celpGetMaxiK(q, sortIx, fcbSubfrlen, numsurv)
 	for i := 0; i < numsurv; i++ {
 		pos := int(sortIx[i])
 		sgntr := fcbSgntrBase + e.sgntrs[pos]
