@@ -69,6 +69,13 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- `addPulse` now computes `q = num²/den` while filling the destination num/den
+  buffers, hoists the shared sign factor, and reads source pulse slices
+  instead of re-indexing the state in the pitch-sharp branch; `celpQ`
+  reslices once and unrolls four positions. Output stays bit-identical;
+  local windows/amd64 microbenchmark: `addPulse` (pitchSharp=0) ~377 ns ->
+  ~260 ns, pitchSharp!=0 ~670 ns -> ~510 ns per call.
+  `TestCelpQ` and `TestCelpAddPulseBitExact` lock the arithmetic.
 - `celpGetMaxiK` now maintains a sorted top-k during one scan for finite
   inputs instead of rescanning with a `taken` mask for every pick, while
   preserving descending selection order and lowest-index ties; any NaN input
