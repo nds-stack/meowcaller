@@ -7,6 +7,17 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ## [Unreleased]
 
+### mlow/lsf — `implemented` (output unchanged)
+
+- NLSF→A conversion now writes into caller-provided buffers: the new
+  `smplNLSF2AInto` reuses stack cosine/poly scratch for orders within
+  `SmplOrder` (heap fallback above) and is called directly by the internal
+  encoder/decoder paths, while `SmplNLSF2A` keeps its allocating API. The
+  conditional LSF quantizer (`rotApplyWght`) fills caller stack matrices
+  instead of allocating two 16×16 row-slice tables per call.
+  `MlowEncode` on windows/amd64: `118878 -> 106428 B/op` and
+  `359 -> 216 allocs/op`; output stays bit-identical.
+
 ### mlow/perc — `implemented` (output unchanged)
 
 - Perceptual-correlation scratch is now reused instead of allocated per call:

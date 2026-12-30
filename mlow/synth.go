@@ -223,21 +223,41 @@ func SmplReconstructNLSF(t *SmplSynthTables, stage1, config, grid int, stage2 *[
 // SmplNLSF2A converts NLSF to the monic LPC coefficient vector A[0..16] (a[0]=1).
 func SmplNLSF2A(nlsf []float32) []float32 {
 	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L293-L311
+	a := make([]float32, len(nlsf)+1)
+	smplNLSF2AInto(nlsf, a)
+	return a
+}
+
+// smplNLSF2AInto writes NLSF to the monic LPC coefficients in a (len(a) >= len(nlsf)+1).
+func smplNLSF2AInto(nlsf, a []float32) {
+	// Source of truth: https://github.com/oxidezap/whatsapp-rust/blob/ed12f359a086b28e807ba236f0977af1000859fe/wacore/src/voip/mlow/smpl_synth.rs#L293-L311
 	// Exercised end-to-end by TestEncodeRoundTripsATone (the encoder shadow-synth
 	// path reconstructs a tone at correlation 0.89). Correlation-bounded, not
 	// bit-exact — there is no isolated vector for this WASM-domain alt synth path.
 	order := len(nlsf)
 	half := order / 2
-	cosv := make([]float64, order)
+	var cosBuf [SmplOrder]float64
+	var pBuf, qBuf [SmplOrder/2 + 1]float64
+	var cosv []float64
+	if order <= len(cosBuf) {
+		cosv = cosBuf[:order]
+	} else {
+		cosv = make([]float64, order)
+	}
+	var p, q []float64
+	if half+1 <= len(pBuf) {
+		p = pBuf[:half+1]
+		q = qBuf[:half+1]
+	} else {
+		p = make([]float64, half+1)
+		q = make([]float64, half+1)
+	}
 	for i, x := range nlsf {
 		cosv[i] = math.Cos(float64(x))
 	}
-	p := make([]float64, half+1)
-	q := make([]float64, half+1)
 	smplNLSFPoly(p, cosv, half, 0)
 	smplNLSFPoly(q, cosv, half, 1)
 
-	a := make([]float32, order+1)
 	a[0] = 1.0
 	for k := 0; k < half; k++ {
 		pt := p[k+1] + p[k]
@@ -245,7 +265,6 @@ func SmplNLSF2A(nlsf []float32) []float32 {
 		a[k+1] = float32(0.5 * (pt + qt))
 		a[order-k] = float32(0.5 * (pt - qt))
 	}
-	return a
 }
 
 func smplNLSFPoly(out, cosv []float64, half, parity int) {
@@ -471,7 +490,8 @@ func SynthInternalFrame(
 	// (SMPL_TAIL_REGION1 / SMPL_HP_POSTFILTER == false) and need the postfilter
 	// module; those gated blocks are omitted here, matching the vector-capture config.
 	nlsf = SmplReconstructNLSF(t, stage1, config, grid, stage2, prevNLSF)
-	a := SmplNLSF2A(nlsf)
+	var a [SmplOrder + 1]float32
+	smplNLSF2AInto(nlsf, a[:])
 
 	subGain := func(sf int) float64 {
 		gq := int32(0)
@@ -518,7 +538,7 @@ func SynthInternalFrame(
 	}
 
 	out := make([]float32, SmplIntfLen)
-	smplLPCSynthesis(ex, a, out, st.lpcState[:])
+	smplLPCSynthesis(ex, a[:], out, st.lpcState[:])
 
 	// roll the LTP history forward by one internal frame; clear the forward margin.
 	copy(hist[0:], hist[SmplIntfLen:SmplLtpHist+SmplIntfLen])
