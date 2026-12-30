@@ -69,6 +69,13 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/celp — `implemented` (output unchanged)
 
+- `celpFiltMa` now computes eight outputs per coefficient pass so their
+  accumulators stay in registers, reslices the input history/coefficient/output
+  ranges once, and keeps a scalar tail for the remaining outputs. The
+  per-output add/multiply order is unchanged. Output stays bit-identical;
+  local windows/amd64 microbenchmarks show 32×32 filtering ~1.1 µs -> ~0.4 µs
+  and 112×32 ~3.2 µs -> ~1.3 µs per call; `TestCelpFiltMa` locks both
+  coefficient paths and non-multiple-of-8 tails.
 - `addPulse` now aliases the read/write `fcbState` once and slices its arrays
   to `fcbSubfrlen`, folds the zero-`pitchSharp` den copy and `dDen` offset
   into a single pass, uses `copy` for pulse metadata, and keeps the `q` /
