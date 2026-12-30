@@ -124,11 +124,18 @@ var peDownsampFilt = [2*peDownsampDelay + 1]float32{
 func pePitchDownsample(ptrIn []float32, l int, ptrOut []float32) int {
 	d := peDownsampDelay
 	n := (l - 2*d) / 2
+	f0 := peDownsampFilt[0]
+	f2 := peDownsampFilt[2]
+	f4 := peDownsampFilt[4]
+	f6 := peDownsampFilt[6]
+	fd := peDownsampFilt[d]
 	for j := 0; j < n; j++ {
-		tmp := ptrIn[2*j+d] * peDownsampFilt[d]
-		for i := 0; i < d; i += 2 {
-			tmp += (ptrIn[2*j+i] + ptrIn[2*j+2*d-i]) * peDownsampFilt[i]
-		}
+		base := 2 * j
+		tmp := ptrIn[base+d] * fd
+		tmp += (ptrIn[base] + ptrIn[base+2*d]) * f0
+		tmp += (ptrIn[base+2] + ptrIn[base+2*d-2]) * f2
+		tmp += (ptrIn[base+4] + ptrIn[base+2*d-4]) * f4
+		tmp += (ptrIn[base+6] + ptrIn[base+2*d-6]) * f6
 		ptrOut[j] = tmp
 	}
 	return n
@@ -155,19 +162,21 @@ func peUpsampECore(buf []float32, xEnd, yEnd, length int) {
 
 // peUpsampCCore: like upsamp_E but the interpolated sample uses the 8-tap filter.
 func peUpsampCCore(buf []float32, xEnd, yEnd, length int) {
+	f0 := peInterpolFiltC[0]
+	f1 := peInterpolFiltC[1]
+	f2 := peInterpolFiltC[2]
+	f3 := peInterpolFiltC[3]
 	xi := xEnd
 	yi := yEnd
 	for k := 0; k < length; k++ {
 		var tmp float32
-		for j := 0; j < peInterpolDelayC; j++ {
-			a := buf[xi+j-(peInterpolDelayC-1)]
-			b := buf[xi+peInterpolDelayC-j]
-			tmp += (a + b) * peInterpolFiltC[j]
-		}
+		tmp += (buf[xi-3] + buf[xi+4]) * f0
+		tmp += (buf[xi-2] + buf[xi+3]) * f1
+		tmp += (buf[xi-1] + buf[xi+2]) * f2
+		tmp += (buf[xi] + buf[xi+1]) * f3
 		buf[yi] = tmp
-		yi--
-		buf[yi] = buf[xi]
-		yi--
+		buf[yi-1] = buf[xi]
+		yi -= 2
 		xi--
 	}
 }
@@ -205,20 +214,29 @@ func peGetMaxi(x []float32) int {
 
 // peGetMaxiK is smpl_get_maxi_K: K highest indices in selection order (strict >, lowest-index-wins).
 func peGetMaxiK(x []float32, k int, taken []bool, out []int) int {
+	if k <= 0 {
+		return 0
+	}
 	taken = taken[:len(x)]
 	clear(taken)
 	count := 0
 	for c := 0; c < k; c++ {
 		bi := -1
-		var best float32
-		for n := 0; n < len(x); n++ {
-			if !taken[n] && (bi < 0 || x[n] > best) {
-				best = x[n]
+		for n, tk := range taken {
+			if !tk {
 				bi = n
+				break
 			}
 		}
 		if bi < 0 {
 			break
+		}
+		best := x[bi]
+		for n := bi + 1; n < len(x); n++ {
+			if !taken[n] && x[n] > best {
+				best = x[n]
+				bi = n
+			}
 		}
 		taken[bi] = true
 		out[count] = bi
@@ -228,17 +246,29 @@ func peGetMaxiK(x []float32, k int, taken []bool, out []int) int {
 }
 
 func peDotProd(a, b []float32, n int) float32 {
+	a = a[:n]
+	b = b[:n]
 	var r float32
-	for i := 0; i < n; i++ {
+	i := 0
+	for ; i+1 < n; i += 2 {
+		r += a[i] * b[i]
+		r += a[i+1] * b[i+1]
+	}
+	if i < n {
 		r += a[i] * b[i]
 	}
 	return r
 }
 
 func peDotProd40(a, b []float32) float32 {
+	a = a[:40]
+	b = b[:40]
 	var r float32
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 40; i += 4 {
 		r += a[i] * b[i]
+		r += a[i+1] * b[i+1]
+		r += a[i+2] * b[i+2]
+		r += a[i+3] * b[i+3]
 	}
 	return r
 }
@@ -270,9 +300,7 @@ func peCalcE1(e1, ltpbuf []float32, ltpbufLen, numsubfrs, minpitch, maxpitch, la
 	peCalcE1Inner(e1Ext, ltpbuf, t, minpitch, maxpitch_, lagSubfrlen)
 	offset := numlags_ - numlags
 	for sf := 0; sf < numsubfrs; sf++ {
-		for i := 0; i < numlags; i++ {
-			e1[sf*numlags+i] = e1Ext[offset+i]
-		}
+		copy(e1[sf*numlags:sf*numlags+numlags], e1Ext[offset:offset+numlags])
 		offset -= lagSubfrlen
 	}
 }
@@ -501,19 +529,21 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 
 	h := sc.h[:]
 	for sf := 0; sf < numsubfrs; sf++ {
-		for i := 0; i < numlagsCoarse; i++ {
-			cv := c[sf*numlagsC+offsetC0+i]
-			ev := e[sf*numlagsE+offsetE0+i]
-			h[sf*numlagsCoarse+i] = cv / ev
+		cRow := c[sf*numlagsC+offsetC0 : sf*numlagsC+offsetC0+numlagsCoarse]
+		eRow := e[sf*numlagsE+offsetE0 : sf*numlagsE+offsetE0+numlagsCoarse]
+		hRow := h[sf*numlagsCoarse : sf*numlagsCoarse+numlagsCoarse]
+		for i := range hRow {
+			hRow[i] = cRow[i] / eRow[i]
 		}
 	}
 
 	pitchblockCoarse := pePitchblockMs * peCoarseFsKhz // 32
 	var hblk [NumSubframes][pitchNumBlocks]float32
 	for sf := 0; sf < numsubfrs; sf++ {
+		hRow := h[sf*numlagsCoarse : sf*numlagsCoarse+numlagsCoarse]
 		for block := 0; block < pitchNumBlocks; block++ {
-			base := sf*numlagsCoarse + block*pitchblockCoarse
-			hblk[sf][block] = peMaximum(h[base : base+pitchblockCoarse])
+			base := block * pitchblockCoarse
+			hblk[sf][block] = peMaximum(hRow[base : base+pitchblockCoarse])
 		}
 	}
 
@@ -617,8 +647,11 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 				} else {
 					peUpsampCCore(c, cin+pePitchblock-1, cout+2*pePitchblock-1, pePitchblock)
 				}
-				for i := 0; i < 2*pePitchblock; i++ {
-					h[hPtr+block*2*pePitchblock+i] = c[cout+i] / e[eout+i]
+				hOut := h[hPtr+block*2*pePitchblock : hPtr+block*2*pePitchblock+2*pePitchblock]
+				cOut := c[cout : cout+2*pePitchblock]
+				eOut := e[eout : eout+2*pePitchblock]
+				for i := range hOut {
+					hOut[i] = cOut[i] / eOut[i]
 				}
 			}
 			mask >>= 1
@@ -651,8 +684,10 @@ func SmplPitch(st *PitchEstState, ltpBuf []float32, f2 *[SmplFLen]float32, coded
 					}
 					for sf := startSf; sf < startSf+pblockseg.Seglens[n]; sf++ {
 						hPtr := sf*2*pePitchblock*pitchNumBlocks + pblockseg.Blocks[n]*2*pePitchblock
-						for i := 0; i < 2*pePitchblock; i++ {
-							hComb[i] += h[hPtr+i] * e2[sf]
+						hRow := h[hPtr : hPtr+2*pePitchblock]
+						w := e2[sf]
+						for i := range hComb {
+							hComb[i] += hRow[i] * w
 						}
 					}
 					bestI = int32(peGetMaxi(hComb))
