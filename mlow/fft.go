@@ -162,6 +162,103 @@ func fftExec(x []cpx, stride int, plan *fftPlan, out, scratch []cpx) {
 		out[1] = x0.add(x1.mulPinned(t1))
 		return
 	}
+	if n == 4 {
+		w := plan.tw
+		cw := plan.child.tw
+		_ = w[3]
+		_ = cw[3]
+		_ = out[3]
+		x0 := x[0]
+		x1 := x[stride]
+		x2 := x[2*stride]
+		x3 := x[3*stride]
+		s00 := x0.add(x2.mulPinned(cw[1]))
+		s01 := x0.add(x2.mulPinned(cw[3]))
+		s10 := x1.add(x3.mulPinned(cw[1]))
+		s11 := x1.add(x3.mulPinned(cw[3]))
+		out[0] = s00.add(s10.mulPinned(w[0]))
+		out[2] = s00.add(s10.mulPinned(w[2]))
+		out[1] = s01.add(s11.mulPinned(w[1]))
+		out[3] = s01.add(s11.mulPinned(w[3]))
+		return
+	}
+	if n == 8 {
+		w := plan.tw
+		w4 := plan.child.tw
+		w2 := plan.child.child.tw
+		_ = w[7]
+		_ = w4[3]
+		_ = w2[3]
+		_ = out[7]
+		x0 := x[0]
+		x2 := x[2*stride]
+		x4 := x[4*stride]
+		x6 := x[6*stride]
+		a00 := x0.add(x4.mulPinned(w2[1]))
+		a01 := x0.add(x4.mulPinned(w2[3]))
+		a10 := x2.add(x6.mulPinned(w2[1]))
+		a11 := x2.add(x6.mulPinned(w2[3]))
+		e0 := a00.add(a10.mulPinned(w4[0]))
+		e2 := a00.add(a10.mulPinned(w4[2]))
+		e1 := a01.add(a11.mulPinned(w4[1]))
+		e3 := a01.add(a11.mulPinned(w4[3]))
+		x1 := x[stride]
+		x3 := x[3*stride]
+		x5 := x[5*stride]
+		x7 := x[7*stride]
+		b00 := x1.add(x5.mulPinned(w2[1]))
+		b01 := x1.add(x5.mulPinned(w2[3]))
+		b10 := x3.add(x7.mulPinned(w2[1]))
+		b11 := x3.add(x7.mulPinned(w2[3]))
+		o0 := b00.add(b10.mulPinned(w4[0]))
+		o2 := b00.add(b10.mulPinned(w4[2]))
+		o1 := b01.add(b11.mulPinned(w4[1]))
+		o3 := b01.add(b11.mulPinned(w4[3]))
+		out[0] = e0.add(o0.mulPinned(w[0]))
+		out[4] = e0.add(o0.mulPinned(w[4]))
+		out[1] = e1.add(o1.mulPinned(w[1]))
+		out[5] = e1.add(o1.mulPinned(w[5]))
+		out[2] = e2.add(o2.mulPinned(w[2]))
+		out[6] = e2.add(o2.mulPinned(w[6]))
+		out[3] = e3.add(o3.mulPinned(w[3]))
+		out[7] = e3.add(o3.mulPinned(w[7]))
+		return
+	}
+	if n == 9 {
+		w := plan.tw
+		cw := plan.child.tw
+		_ = w[17]
+		_ = cw[8]
+		_ = out[8]
+		x0 := x[0]
+		x3 := x[3*stride]
+		x6 := x[6*stride]
+		s00 := x0.add(x3.mulPinned(cw[1])).add(x6.mulPinned(cw[2]))
+		s01 := x0.add(x3.mulPinned(cw[4])).add(x6.mulPinned(cw[5]))
+		s02 := x0.add(x3.mulPinned(cw[7])).add(x6.mulPinned(cw[8]))
+		x1 := x[stride]
+		x4 := x[4*stride]
+		x7 := x[7*stride]
+		s10 := x1.add(x4.mulPinned(cw[1])).add(x7.mulPinned(cw[2]))
+		s11 := x1.add(x4.mulPinned(cw[4])).add(x7.mulPinned(cw[5]))
+		s12 := x1.add(x4.mulPinned(cw[7])).add(x7.mulPinned(cw[8]))
+		x2 := x[2*stride]
+		x5 := x[5*stride]
+		x8 := x[8*stride]
+		s20 := x2.add(x5.mulPinned(cw[1])).add(x8.mulPinned(cw[2]))
+		s21 := x2.add(x5.mulPinned(cw[4])).add(x8.mulPinned(cw[5]))
+		s22 := x2.add(x5.mulPinned(cw[7])).add(x8.mulPinned(cw[8]))
+		out[0] = s00.add(s10.mulPinned(w[0])).add(s20.mulPinned(w[9]))
+		out[3] = s00.add(s10.mulPinned(w[3])).add(s20.mulPinned(w[12]))
+		out[6] = s00.add(s10.mulPinned(w[6])).add(s20.mulPinned(w[15]))
+		out[1] = s01.add(s11.mulPinned(w[1])).add(s21.mulPinned(w[10]))
+		out[4] = s01.add(s11.mulPinned(w[4])).add(s21.mulPinned(w[13]))
+		out[7] = s01.add(s11.mulPinned(w[7])).add(s21.mulPinned(w[16]))
+		out[2] = s02.add(s12.mulPinned(w[2])).add(s22.mulPinned(w[11]))
+		out[5] = s02.add(s12.mulPinned(w[5])).add(s22.mulPinned(w[14]))
+		out[8] = s02.add(s12.mulPinned(w[8])).add(s22.mulPinned(w[17]))
+		return
+	}
 	if p == n {
 		w := plan.tw
 		if n == 3 {

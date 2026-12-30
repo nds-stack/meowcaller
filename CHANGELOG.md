@@ -7,6 +7,16 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ## [Unreleased]
 
+### mlow/fft — `implemented` (output unchanged)
+
+- `fftExec` now has direct fast paths for the n=4, n=8, and n=9 sub-transforms
+  used by the encoder's 512-point LPC and 576-point perceptual FFTs. They
+  collapse the recursion and slice setup for those levels while keeping the
+  exact `mulPinned`/`add` evaluation order, including the arm64 FMA pinning.
+  Output stays bit-identical against `fftRecUncached` and the encoder hash;
+  local windows/amd64 microbenchmarks show the 512-point FFT ~12.5 µs -> ~9.5 µs
+  and the 576-point FFT ~9.3 µs -> ~8.4 µs per call.
+
 ### mlow/lsf — `implemented` (output unchanged)
 
 - NLSF→A conversion now writes into caller-provided buffers: the new
