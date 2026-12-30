@@ -379,6 +379,44 @@ func celpGetMaxiK(x []float32, idx []int32, xLen, k int) {
 		idx[0] = int32(bi)
 		return
 	}
+	xs := x[:xLen]
+	sel := idx[:k]
+	count := 0
+	var worst float32
+	nan := false
+	for n := 0; n < xLen; n++ {
+		v := xs[n]
+		if v != v {
+			nan = true
+			break
+		}
+		if count < k {
+			p := count
+			for p > 0 && v > xs[sel[p-1]] {
+				sel[p] = sel[p-1]
+				p--
+			}
+			sel[p] = int32(n)
+			count++
+			if count == k {
+				worst = xs[sel[k-1]]
+			}
+		} else if v > worst {
+			p := k - 1
+			for p > 0 && v > xs[sel[p-1]] {
+				sel[p] = sel[p-1]
+				p--
+			}
+			sel[p] = int32(n)
+			worst = xs[sel[k-1]]
+		}
+	}
+	if !nan {
+		for i := count; i < k; i++ {
+			sel[i] = 0
+		}
+		return
+	}
 	var takenBuf [smplMaxSfLen]bool
 	var taken []bool
 	if xLen <= len(takenBuf) {
@@ -386,7 +424,6 @@ func celpGetMaxiK(x []float32, idx []int32, xLen, k int) {
 	} else {
 		taken = make([]bool, xLen)
 	}
-	xs := x[:xLen]
 	for kk := 0; kk < k; kk++ {
 		bi := -1
 		for n := 0; n < xLen; n++ {
