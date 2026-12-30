@@ -30,6 +30,16 @@ All notable changes to meowcaller, tracked per module. Format loosely follows
 
 ### mlow/pitch — `implemented` (output unchanged)
 
+- Pitch estimator hot paths are faster with the same arithmetic order:
+  `peDotProd`/`peDotProd40` reslice their inputs once and unroll while
+  staying inlined, `peUpsampCCore` and `pePitchDownsample` hoist coefficients
+  and unroll their fixed filter taps, `peGetMaxiK` starts its max scan after
+  the first untaken index, `peCalcE1` uses `copy` for the per-subframe
+  offsets, and `SmplPitch` slices its correlation/energy/heat rows before
+  the divide, max, and combine loops. Output stays bit-identical; local
+  windows/amd64 microbenchmarks show `peCalcCE2` ~24 µs -> ~14 µs and
+  `peUpsampCCore` ~663 ns -> ~405 ns per call. `TestPeGetMaxiK` locks the
+  selection order, ties, and NaN handling.
 - `SmplPitch` now reuses fixed scratch buffers stored on `PitchEstState`
   instead of allocating stage-1, correlation, energy, fine-search, survivor,
   and spectral-harmonicity buffers on every call. `peCalcE1` writes into the

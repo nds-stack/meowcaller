@@ -90,3 +90,33 @@ func TestPitchEstimatorGroundTruth(t *testing.T) {
 }
 
 func absf32(x float32) float32 { return float32(math.Abs(float64(x))) }
+
+func TestPeGetMaxiK(t *testing.T) {
+	x := []float32{1, 3, 2, 3, 1}
+	var taken [8]bool
+	out := make([]int, 6)
+	n := peGetMaxiK(x, 5, taken[:], out)
+	want := []int{1, 3, 2, 0, 4}
+	if n != len(want) {
+		t.Fatalf("count=%d want %d", n, len(want))
+	}
+	for i := range want {
+		if out[i] != want[i] {
+			t.Fatalf("out=%v want %v", out[:n], want)
+		}
+	}
+	if got := peGetMaxiK(x, 0, taken[:], out); got != 0 {
+		t.Fatalf("k=0 count=%d want 0", got)
+	}
+	y := []float32{1, float32(math.NaN()), 2}
+	n = peGetMaxiK(y, 3, taken[:], out)
+	wantNaN := []int{2, 0, 1}
+	if n != len(wantNaN) {
+		t.Fatalf("nan count=%d want %d", n, len(wantNaN))
+	}
+	for i := range wantNaN {
+		if out[i] != wantNaN[i] {
+			t.Fatalf("nan out=%v want %v", out[:n], wantNaN)
+		}
+	}
+}
